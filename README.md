@@ -17,7 +17,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `verify_smoke.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
@@ -105,11 +105,14 @@ node test/types.test.mjs
 # Plantillas por sitio y validación de JSON no confiable
 node test/templates.test.mjs
 
+# Prueba de humo (Chrome headless vía CDP sobre test/smoke.html)
+node test/verify_smoke.mjs
+
 # Extensión real en un navegador con fixtures locales (opcional: --live para sitios externos)
 node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"
 ```
 
-`test/smoke.html` prueba el detector y el panel con `chrome.*` simulado: sirve la raíz por HTTP (`python -m http.server 8765`) y abre `/test/smoke.html`.
+`test/smoke.html` prueba el detector y el panel con `chrome.*` simulado: puedes ejecutarla de forma desatendida con `node test/verify_smoke.mjs` (acepta la ruta al navegador como argumento opcional) o sirviendo la raíz por HTTP (`python -m http.server 8765`) y abriendo `/test/smoke.html`.
 
 ## Publicar
 
@@ -118,6 +121,11 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ```
 
 Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 140.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y excluyendo `server/`, `test/`, `store/`, `scripts/` y `.claude/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
+
+## Backlog técnico
+
+- **`XLSX.write` en Web Worker:** con conjuntos de `50k × 20` columnas la escritura `.xlsx` tarda ~`9.7 s` (`xlsxExportMs ≈ 9738 ms`) y bloquea brevemente el hilo del panel al final; trasladar la serialización a un Web Worker mantendrá la interfaz receptiva.
+- **Dividir `sidepanel/types.js` (952 líneas):** separar en módulos específicos de analizadores (*parsers* de números, monedas y fechas), inferencia (muestreo y desambiguación) y conversión/formateo de celdas para Excel.
 
 ## Suite Chala
 
