@@ -9,8 +9,8 @@ Verificada el 14/11/2026 contra la documentación oficial de [Edge Add-ons](http
 
 | Qué | Dónde | Estado |
 |---|---|---|
-| Paquete | `dist/ChalaScrape-1.0.0.zip` | Listo. Sirve para las dos tiendas. |
-| Capturas 1280×800 | `store/screenshots/01-…`, `02-…`, `03-…` | Listas (3). |
+| Paquete | `dist/ChalaScrape-1.0.2.zip` | Listo (v1.0.2 gratuita y 100 % local). |
+| Capturas 1280×800 | `store/screenshots/01-…`, `02-…` *(omitir `03-plan-pro.png` con monetización apagada)* | Listas (2 activas). |
 | Logo 300×300 (Edge) | `store/screenshots/logo-300x300.png` | Listo. |
 | Icono de tienda 128×128 (Chrome) | `store/screenshots/icono-tienda-128.png` | Listo. |
 | Mosaico 440×280 | `store/screenshots/promo-440x280.png` | Listo. |
@@ -74,7 +74,7 @@ El sitio web y el contacto se muestran a los usuarios. Pulsa **Save & Continue**
 | **Single purpose description** (máx. 1000 caracteres) | El texto en inglés de [LISTING.md, sección 4](LISTING.md#4-privacidad) |
 | **Permission justification** (máx. 1000 caracteres cada una) | Una caja por permiso (`sidePanel`, `activeTab`, `scripting`, `storage`): los textos de la tabla de esa misma sección |
 | **Are you using remote code?** | `No, I am not using remote code` |
-| **Data usage** → qué datos recopilas | Solo *Authentication information* (la clave de licencia). No marques *Website content*, historial ni actividad |
+| `Data usage` → qué datos recopilas | Ninguno en `v1.0.2` (`MONETIZATION_ENABLED = false`). No marques *Website content*, *Authentication information*, historial ni actividad |
 | **Data usage** → certificaciones | Marca las tres |
 | **Privacy Policy URL** | `https://chalascrape.vercel.app/privacy.html` |
 
@@ -160,7 +160,7 @@ Como el paquete trae inglés, el panel permite una descripción por idioma: pega
 | **Single purpose description** | El texto en inglés de [LISTING.md, sección 4](LISTING.md#4-privacidad) |
 | **Permissions justification** | Una caja por permiso (`activeTab`, `scripting`, `sidePanel`, `storage`): los textos de esa misma tabla. No hay permisos de host |
 | **Remote Code** | `No, I am not using remote code.` |
-| **Data usage** → tipos de datos | Solo información de autenticación (la clave de licencia) |
+| **Data usage** → tipos de datos | Ninguno en `v1.0.2` (`MONETIZATION_ENABLED = false`, 100 % local) |
 | **Data usage** → certificaciones | Márcalas todas, incluida la de uso limitado |
 | **Privacy policy** | `https://chalascrape.vercel.app/privacy.html` |
 
@@ -170,7 +170,7 @@ Chrome muestra estas declaraciones a los usuarios, así que deben coincidir con 
 
 | Opción | Valores posibles | Qué elegir |
 |---|---|---|
-| **Pagos** | Gratis o de pago; con o sin compras dentro de la aplicación | Gratis, **con compras dentro de la aplicación**: el plan Pro se cobra fuera de la tienda, con PayPal |
+| **Pagos** | Gratis o de pago; con o sin compras dentro de la aplicación | Gratis, **sin compras dentro de la aplicación** (todas las funciones incluidas gratis en `v1.0.2`) |
 | **Visibility** | `Public` (listada), `Unlisted` (solo con el enlace), `Private` (solo usuarios que tú indiques) | `Public` |
 | **Regiones** | `All regions` o países concretos | `All regions` |
 

@@ -18,6 +18,7 @@
 <pre id="out"></pre>
 
 <script type="module">
+  import { MONETIZATION_ENABLED } from '../sidepanel/config.js';
   // ---------- Página de ejemplo ----------
   const cards = document.getElementById('cards');
   for (let i = 1; i <= 6; i++) {
@@ -104,20 +105,29 @@
     p('csvBtn').click();
     let csv = await csvText();
     ok(csv.charCodeAt(0) === 0xFEFF, 'CSV con BOM UTF-8');
-    ok(csv.trim().split('\r\n').length === 51, `Free: CSV limitado a 50 filas (${csv.trim().split('\r\n').length - 1})`);
     ok(csv.includes('País') && csv.includes('Año 1-0'), 'CSV conserva tildes y ñ');
-    ok(p('status').textContent.includes('50'), 'aviso de límite Free');
 
-    p('xlsxBtn').click();
-    ok(p('licenseDlg').open, 'Free: Excel abre el modal de licencia');
-    p('licKey').value = 'CLAVE-FALSA';
-    p('licForm').requestSubmit();
-    ok(await until(() => p('licMsg').classList.contains('error')), 'clave inválida rechazada');
-    ok(!doc.body.classList.contains('is-pro'), 'sigue en Free tras clave inválida');
-    p('licKey').value = 'CHALA-DEV-2026';
-    p('licForm').requestSubmit();
-    ok(await until(() => doc.body.classList.contains('is-pro')), 'clave de desarrollo activa Pro');
-    p('licClose').click();
+    if (!MONETIZATION_ENABLED) {
+      ok(p('planBtn').hidden, 'modo gratuito: botón de plan oculto');
+      ok(csv.trim().split('\r\n').length === 61, `modo gratuito: CSV exporta las 60 filas (${csv.trim().split('\r\n').length - 1})`);
+      ok(!p('status').textContent.includes('50'), 'modo gratuito: sin aviso de límite Free');
+      p('xlsxBtn').click();
+      ok(!p('licenseDlg').open, 'modo gratuito: Excel no abre modal de licencia');
+    } else {
+      ok(csv.trim().split('\r\n').length === 51, `Free: CSV limitado a 50 filas (${csv.trim().split('\r\n').length - 1})`);
+      ok(p('status').textContent.includes('50'), 'aviso de límite Free');
+
+      p('xlsxBtn').click();
+      ok(p('licenseDlg').open, 'Free: Excel abre el modal de licencia');
+      p('licKey').value = 'CLAVE-FALSA';
+      p('licForm').requestSubmit();
+      ok(await until(() => p('licMsg').classList.contains('error')), 'clave inválida rechazada');
+      ok(!doc.body.classList.contains('is-pro'), 'sigue en Free tras clave inválida');
+      p('licKey').value = 'CHALA-DEV-2026';
+      p('licForm').requestSubmit();
+      ok(await until(() => doc.body.classList.contains('is-pro')), 'clave de desarrollo activa Pro');
+      p('licClose').click();
+    }
 
     p('pickBtn').click();
     await until(() => p('status').textContent.includes('Siguiente'));

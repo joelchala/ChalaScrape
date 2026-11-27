@@ -1,6 +1,7 @@
 // ChalaScrape — plan Pro: activación de licencia y modal "Actualizar a ChalaScrape Pro".
 // El cobro es con PayPal. La clave de licencia es el ID del cobro, y la valida el backend de server/
 // (PayPal exige una credencial secreta para consultarlo, que no puede vivir dentro de la extensión).
+import { MONETIZATION_ENABLED } from './config.js';
 
 // ▼▼ Configuración: URL donde desplegaste la carpeta server/ (sin barra final) ▼▼
 const SERVER = 'https://scrape.chaladev.site';
@@ -8,14 +9,20 @@ const SERVER = 'https://scrape.chaladev.site';
 
 const RECHECK_MS = 24 * 60 * 60 * 1000;
 
-// Clave de prueba: solo vale en instalaciones "sin empaquetar". Chrome Web Store y Edge Add-ons
-// agregan update_url al manifest al publicar, así que en producción queda desactivada sola.
+// Clave de prueba: solo vale en instalaciones "sin empaquetar" y se neutraliza en scripts/pack.ps1.
 const DEV_KEY = 'CHALA-DEV-2026';
-const isDevInstall = !chrome.runtime.getManifest().update_url;
+const isDevInstall = Boolean(DEV_KEY) && !chrome.runtime.getManifest().update_url;
+
+let proActive = !MONETIZATION_ENABLED;
 
 const t = (k) => chrome.i18n.getMessage(k);
 const $ = (id) => document.getElementById(id);
 const fail = (key) => new Error(key);
+
+// Indica si las funciones Pro están habilitadas; devuelve true siempre cuando la monetización está apagada.
+export function isPro() {
+  return !MONETIZATION_ENABLED || proActive;
+}
 
 // ¿PayPal confirma este cobro? Lanza licNetwork si no se pudo preguntar (sin conexión, backend caído).
 async function check(key) {
@@ -32,7 +39,9 @@ async function check(key) {
   }
 }
 
+// Consulta la licencia local y revalida cada 24 h; sin monetización no hace lecturas ni red.
 export async function getLicense() {
+  if (!MONETIZATION_ENABLED) return null;
   const { license } = await chrome.storage.local.get('license');
   if (!license || license.dev || Date.now() - license.checked < RECHECK_MS) return license || null;
   // Una vez al día se vuelve a preguntar: un reembolso en PayPal revoca Pro.
@@ -45,7 +54,9 @@ export async function getLicense() {
   return license;
 }
 
+// Activa una clave de licencia contra el backend (o DEV_KEY en local) cuando la monetización está activa.
 export async function activate(rawKey) {
+  if (!MONETIZATION_ENABLED) return;
   const key = rawKey.trim().toUpperCase();
   let license;
   if (isDevInstall && key === DEV_KEY) {
@@ -56,9 +67,15 @@ export async function activate(rawKey) {
     license = { key, checked: Date.now() };
   }
   await chrome.storage.local.set({ license });
+  proActive = true;
 }
 
-export const deactivate = () => chrome.storage.local.remove('license');
+// Elimina la licencia guardada en el navegador si la monetización está encendida.
+export function deactivate() {
+  if (!MONETIZATION_ENABLED) return Promise.resolve();
+  proActive = false;
+  return chrome.storage.local.remove('license');
+}
 
 // ---------- Modal ----------
 
@@ -67,15 +84,38 @@ function message(text, isError = false) {
   $('licMsg').classList.toggle('error', isError);
 }
 
+// Abre el diálogo de licencia únicamente cuando la monetización está habilitada.
 export function openLicense() {
+  if (!MONETIZATION_ENABLED) return;
   message('');
   $('licenseDlg').showModal();
 }
 
 // onChange(esPro) se llama al iniciar y cada vez que cambia el estado de la licencia.
 export async function initLicense(onChange) {
+  document.body.classList.toggle('monetization-off', !MONETIZATION_ENABLED);
+
+  if (!MONETIZATION_ENABLED) {
+    proActive = true;
+    if ($('planBtn')) $('planBtn').hidden = true;
+    if ($('licenseDlg')) {
+      if ($('licenseDlg').open) $('licenseDlg').close();
+      $('licenseDlg').hidden = true;
+    }
+    if ($('licBuy')) {
+      $('licBuy').removeAttribute('href');
+      $('licBuy').hidden = true;
+    }
+    onChange(true);
+    return;
+  }
+
+  if ($('planBtn')) $('planBtn').hidden = false;
+  if ($('licenseDlg')) $('licenseDlg').hidden = false;
+
   const refresh = async () => {
     const pro = !!(await getLicense());
+    proActive = pro;
     $('licForm').hidden = pro;
     $('licActive').hidden = !pro;
     onChange(pro);

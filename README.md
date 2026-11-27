@@ -1,50 +1,47 @@
 # ChalaScrape
 
-Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest V3) que extrae tablas, listas y tarjetas de cualquier web a Excel (`.xlsx`) o CSV con un clic. La extracción corre 100 % en el navegador; el único servidor es el de licencias.
+Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest V3) que extrae tablas, listas y tarjetas de cualquier web a Excel (`.xlsx`) o CSV con un clic. **100 % gratuita, con todas las funciones incluidas y procesamiento 100 % local en tu navegador, sin envío de datos.**
 
 ## Estructura
 
 | Carpeta | Qué es |
 |---|---|
-| `manifest.json`, `background.js` | Manifest V3 (`v1.0.1`) y service worker. Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
+| `manifest.json`, `background.js` | Manifest V3 (`v1.0.2`) y service worker. Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
 | `content/` | Detector de patrones repetitivos, resaltado y extracción (`detector.js`, `overlay.css`). Se inyecta bajo demanda. |
-| `sidepanel/` | Panel lateral: vista previa editable, paginación, exportación y licencias (`index.html`, `styles.css`, `app.js`, `license.js`). |
+| `sidepanel/` | Panel lateral: configuración (`config.js`), vista previa editable, paginación, exportación y módulo de licencias inactivo (`index.html`, `styles.css`, `app.js`, `license.js`). |
 | `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
 | `lib/` | SheetJS 0.20.3 (`xlsx.full.min.js`), incluido localmente. |
 | `_locales/` | Español (`es`, por defecto) e inglés (`en`). |
-| `server/` | Backend de licencias con PayPal (Vercel Function, sin base de datos). |
-| `scripts/pack.ps1` | Empaquetador que genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (Firefox AMO con `sidebar_action`). |
+| `server/` | Backend de licencias con PayPal (Vercel Function, sin base de datos; inactivo con `MONETIZATION_ENABLED = false`). |
+| `scripts/pack.ps1` | Empaquetador que genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (Firefox AMO con `sidebar_action`), neutralizando `DEV_KEY`. |
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `smoke.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `monetization.test.mjs`, `smoke.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
 1. **Chrome / Edge:** abre `chrome://extensions` (o `edge://extensions`), activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y elige la raíz de este repositorio.
-2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.0.1-firefox.zip`.
+2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.0.2-firefox.zip`.
 3. Abre una página con un listado y haz clic en el icono de ChalaScrape.
-
-Para probar el plan Pro en desarrollo, pulsa la insignia **FREE** e ingresa `CHALA-DEV-2026`. Esa clave solo funciona en instalaciones sin empaquetar.
 
 ## Estado y tiendas
 
-- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
-- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.0.1.zip`)*.
+- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.0.2` lista para actualizar) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
+- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.0.2.zip`)*.
 - **Mozilla Firefox Add-ons (AMO):** envío registrado en revisión (`chalascrape`, ID `3141737`, `chalascrape@chaladev.site`, `sidebar_action`).
 - **Chrome Web Store:** en espera por límite de cupo de publicaciones en la cuenta. Detalle en [store/LISTING.md](store/LISTING.md) y [store/CHROME.md](store/CHROME.md).
 - **Sitio oficial (Suite Chala):** [chaladev.site](https://chaladev.site/) · **Contacto:** [info@chaladev.site](mailto:info@chaladev.site)
-- **Versión `1.0.1`** preparada (usa `scrape.chaladev.site`), pendiente de lanzamiento: pasos en [store/LISTING.md](store/LISTING.md), sección 10.
-- **Backend de licencias:** `chalascrape.vercel.app` y `scrape.chaladev.site` (mismo proyecto de Vercel).
+- **Versión `1.0.2`** (modo 100 % gratuito y 100 % local): detalle en [store/LISTING.md](store/LISTING.md).
 
-## Planes
+## Modo gratuito e interruptor de monetización
 
-- **Free:** detección y vista previa ilimitadas; exporta CSV con un máximo de 50 filas.
-- **Pro (pago único de 9.99 USD con PayPal):** filas ilimitadas, paginación automática, scroll infinito y exportación a Excel.
+- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx` y CSV) y **cero llamadas de red** desde la extensión.
+- El código de licencias/PayPal en `sidepanel/license.js` y `server/` se conserva intacto pero inactivo. Si en el futuro se habilita (`MONETIZATION_ENABLED = true`), reactiva los planes Free/Pro (tope `FREE_ROWS = 50` en CSV y licencia de pago único vía PayPal).
 
-## Licencias con PayPal
+## Licencias con PayPal (inactivo)
 
-La clave de licencia es el ID del cobro en PayPal. El backend la valida consultándole a PayPal, así que un reembolso revoca Pro.
+Cuando `MONETIZATION_ENABLED = true`, la clave de licencia es el ID del cobro en PayPal. El backend la valida consultándole a PayPal, así que un reembolso revoca Pro.
 
 1. Crea una app REST en [developer.paypal.com](https://developer.paypal.com) y copia su Client ID y su Secret.
 2. Despliega `server/` en Vercel (Root Directory: `server`) con estas variables de entorno:
@@ -57,7 +54,7 @@ La clave de licencia es el ID del cobro en PayPal. El backend la valida consult�
    | `PRICE` | Precio, p. ej. `9.99` |
    | `CURRENCY` | Moneda, p. ej. `USD` |
 
-3. En `sidepanel/license.js`, pon la URL del despliegue en `SERVER` (hoy: `https://chalascrape.vercel.app`).
+3. En `sidepanel/license.js`, verifica la URL del despliegue en `SERVER` (actual: `https://scrape.chaladev.site`). Para pruebas locales en modo monetizado, usa la clave de desarrollo `CHALA-DEV-2026` (neutralizada automáticamente al empaquetar).
 
 ## Pruebas
 
@@ -65,8 +62,11 @@ La clave de licencia es el ID del cobro en PayPal. El backend la valida consult�
 # Backend con PayPal simulado
 node server/test.mjs
 
+# Interruptor de monetización y auditoría de paquetes ZIP
+node test/monetization.test.mjs
+
 # Extensión real en un navegador con perfil temporal
-node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "<ruta del repo>" "<carpeta temporal>"
+node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"
 ```
 
 `test/smoke.html` prueba el detector y el panel con `chrome.*` simulado: sirve la raíz por HTTP (`python -m http.server 8765`) y abre `/test/smoke.html`.
@@ -77,7 +77,7 @@ node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "<ruta
 powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ```
 
-Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 115.0` con `sidebar_action` y `data_collection_permissions`) solo con lo que necesita la extensión. El paso a paso para subirla a cada tienda, con todas las opciones, está en [store/GUIA.md](store/GUIA.md). Los textos para copiar están en [store/LISTING.md](store/LISTING.md).
+Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 115.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y excluyendo `server/`, `test/`, `store/`, `scripts/` y `.claude/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
 
 ## Suite Chala
 

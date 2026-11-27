@@ -22,10 +22,10 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 | Categoría | *Herramientas* (o *Flujo de trabajo y planificación*) |
 | Idioma | Español; añade inglés si el panel lo ofrece |
 | Icono de la tienda (128×128, con margen transparente) | `store/screenshots/icono-tienda-128.png` |
-| Capturas (1280×800) | `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png`, `03-plan-pro.png` |
+| Capturas (1280×800) | `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(omitir `03-plan-pro.png` mientras la monetización esté apagada)* |
 | Mosaico promocional pequeño (440×280) | `store/screenshots/promo-440x280.png` |
 | Mosaico promocional grande / marquesina (1400×560) | `store/screenshots/destacada-1400x560.png` |
-| Sitio web oficial | `https://chalascrape.vercel.app` |
+| Sitio web oficial | `https://chaladev.site/` |
 | URL de asistencia | `https://chalascrape.vercel.app/privacy.html` (contacto: `info@chaladev.site`) |
 
 ## 3. Prácticas de privacidad (Privacy practices)
@@ -33,14 +33,13 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 - **Propósito único** y **justificación de cada permiso:** los textos en inglés de LISTING.md, sección 4.
   Chrome los pide por separado para `activeTab`, `scripting`, `sidePanel` y `storage`. No hay permisos de host.
 - **¿Usa código remoto?** No.
-- **Datos que se recopilan:** información de autenticación (la clave de licencia del plan Pro). Nada más:
-  el contenido de las páginas se procesa en el navegador y no se transmite.
+- **Datos que se recopilan:** ninguno. En `v1.0.2` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y 100 % local: no transmite datos ni claves a ningún servidor.
 - **Las tres certificaciones:** marcarlas (no se venden datos, no se usan fuera del propósito, no se usan para crédito).
 - **Política de privacidad:** `https://chalascrape.vercel.app/privacy.html`
 
 ## 4. Distribución
 
-- **Pagos:** gratis, **con compras dentro de la aplicación** (el plan Pro se cobra fuera de la tienda, con PayPal).
+- **Pagos:** gratis, **sin compras dentro de la aplicación** (todas las funciones habilitadas gratis en `v1.0.2`).
 - **Visibilidad:** pública. **Regiones:** todas.
 
 ## 5. Instrucciones de prueba (pestaña Cuenta / Test instructions)

@@ -68,6 +68,9 @@ input[type="range"] { accent-color: var(--primary); width: 100%; }
   border: 1px solid var(--primary); color: var(--primary);
 }
 .is-pro .pro-tag { display: none; }
+.monetization-off .pro-tag,
+.monetization-off #planBtn,
+.monetization-off #licenseDlg { display: none; }
 .counter { color: var(--accent); font-weight: 600; margin-left: auto; }
 
 .table-wrap { overflow: auto; max-height: 46vh; border: 1px solid var(--border); border-radius: 8px; }

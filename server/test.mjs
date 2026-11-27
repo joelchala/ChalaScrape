@@ -52,6 +52,28 @@ assert.deepEqual((await call('', null, 'GET')).data, { clientId: 'cid', price: '
 assert.ok(!JSON.stringify((await call('', null, 'GET')).data).includes('sec'), 'el secreto nunca sale del servidor');
 assert.equal((await call('license', {}, 'OPTIONS')).status, 204);
 
+// Con PURCHASES_ENABLED apagado (ausente, 'false' o distinto de 'true'): create/capture devuelven 503 sin llamar a PayPal.
+for (const flag of [undefined, 'false', 'TRUE']) {
+  if (flag === undefined) delete process.env.PURCHASES_ENABLED;
+  else process.env.PURCHASES_ENABLED = flag;
+
+  const callsBeforeOff = calls.length;
+  const crOff = await call('create');
+  const capOff = await call('capture', { orderID: 'ORDER00000000001' });
+  assert.equal(crOff.status, 503, `create bloqueado con PURCHASES_ENABLED=${flag}`);
+  assert.ok(crOff.data.error, 'create devuelve mensaje claro al estar deshabilitado');
+  assert.equal(capOff.status, 503, `capture bloqueado con PURCHASES_ENABLED=${flag}`);
+  assert.ok(capOff.data.error, 'capture devuelve mensaje claro al estar deshabilitado');
+  assert.equal(calls.length, callsBeforeOff, 'sin compras activas no se llama a PayPal');
+
+  // El endpoint license sigue operando normalmente aunque las compras estén apagadas.
+  const licOff = await call('license', { key: 'GOODCAPTURE0000001' });
+  assert.equal(licOff.status, 200);
+  assert.deepEqual(licOff.data, { valid: true });
+}
+
+// Con PURCHASES_ENABLED='true': flujo completo de compras y validación.
+process.env.PURCHASES_ENABLED = 'true';
 assert.deepEqual((await call('create')).data, { id: 'ORDER00000000001' });
 assert.deepEqual((await call('capture', { orderID: 'ORDER00000000001' })).data, { key: 'GOODCAPTURE0000001' });
 assert.equal((await call('capture', { orderID: 'DECLINED00000001' })).status, 402);

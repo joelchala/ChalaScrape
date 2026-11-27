@@ -12,6 +12,8 @@
 
 const PRODUCT = 'chalascrape-pro';
 const PAYPAL_ID = /^[A-Z0-9]{10,25}$/; // los IDs se interpolan en la URL de PayPal: se validan siempre
+// Mensaje devuelto cuando las compras están apagadas en el servidor.
+const PURCHASES_DISABLED_MSG = 'Las compras están deshabilitadas temporalmente: ChalaScrape es gratuito con todas las funciones.';
 const CORS = {
   'Access-Control-Allow-Origin': '*', // la extensión llama desde chrome-extension://…; no se usan cookies
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -24,6 +26,7 @@ const env = () => ({
   base: process.env.PAYPAL_ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com',
   price: process.env.PRICE || '9.99',
   currency: process.env.CURRENCY || 'USD',
+  purchasesEnabled: process.env.PURCHASES_ENABLED === 'true',
 });
 
 const json = (data, status = 200) => Response.json(data, { status, headers: CORS });
@@ -52,6 +55,7 @@ async function paypal(path, method = 'GET', body) {
 
 const actions = {
   async create() {
+    if (!env().purchasesEnabled) return json({ error: PURCHASES_DISABLED_MSG }, 503);
     const { price, currency } = env();
     const { status, data } = await paypal('/v2/checkout/orders', 'POST', {
       intent: 'CAPTURE',
@@ -62,6 +66,7 @@ const actions = {
   },
 
   async capture({ orderID }) {
+    if (!env().purchasesEnabled) return json({ error: PURCHASES_DISABLED_MSG }, 503);
     if (!PAYPAL_ID.test(orderID)) return json({ error: 'orden inválida' }, 400);
     const { status, data, scope } = await paypal(`/v2/checkout/orders/${orderID}/capture`, 'POST');
     const capture = data.purchase_units?.[0]?.payments?.captures?.[0];

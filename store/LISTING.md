@@ -29,7 +29,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 **Descripción de propósito único (Single purpose):**
 
-> ChalaScrape has a single purpose: extracting the repeating data (tables, lists, cards) of the web page the user is viewing and exporting it to a CSV or Excel file. Auto-pagination, the editable preview and the license check exist only to support that purpose.
+> ChalaScrape has a single purpose: extracting the repeating data (tables, lists, cards) of the web page the user is viewing and exporting it to a CSV or Excel (.xlsx) file. Auto-pagination and the editable preview exist only to support that purpose.
 
 **Justificación de permisos** (una por permiso):
 
@@ -38,15 +38,14 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 | `activeTab` | Grants temporary access to the current tab only when the user clicks the toolbar icon, so the extension can read the repeating data on that page. No access to any other tab or site, and no host permissions are requested. |
 | `scripting` | Injects the bundled detector script and its highlight stylesheet into the tab the user activated, to find tables, lists and repeated cards, outline them on the page and return their text, links and image URLs. |
 | `sidePanel` | The whole interface (data preview, column editing, pagination controls and export buttons) lives in the browser side panel so it stays visible next to the page being extracted. |
-| `storage` | Stores locally (chrome.storage.local) the extracted rows so they survive closing the panel, the user's column names and pagination settings, and the Pro license status. Nothing is synced. |
+| `storage` | Stores locally (chrome.storage.local) the extracted rows so they survive closing the panel, along with the user's column names and pagination settings. Nothing is synced or transmitted. |
 
 **¿Usa código remoto?** No. Todo el código va dentro del paquete. La única biblioteca de terceros es SheetJS Community Edition 0.20.3 (`lib/xlsx.full.min.js`, Apache-2.0), incluida sin modificar y minificada tal como la distribuye su autor; el resto del código no está minificado ni ofuscado.
 
 **Uso de datos:**
 
-- Marca **Authentication information**: la clave de licencia del plan Pro se envía a `chalascrape.vercel.app` para validarla.
-- **No marques** *Website content*: el contenido de las páginas se procesa solo en el navegador y nunca se transmite.
-- No marques historial, actividad, ubicación ni información personal.
+- En `v1.0.2` (`MONETIZATION_ENABLED = false`), la extensión **no recopila ni transmite ningún dato**: el procesamiento ocurre 100 % en el navegador y no hay llamadas de red.
+- **No marques** *Website content*, *Authentication information*, historial, actividad, ubicación ni información personal.
 
 Certifica las tres declaraciones (no se venden datos, no se usan para fines ajenos al propósito, no se usan para solvencia crediticia).
 
@@ -55,7 +54,7 @@ Certifica las tres declaraciones (no se venden datos, no se usan para fines ajen
 - **Nombre** (viene del manifest): ChalaScrape: datos web a Excel y CSV
 - **Descripción corta** (viene del manifest): Extrae tablas, listas y tarjetas de cualquier web a Excel (.xlsx) o CSV con un clic. Tus datos se procesan en tu navegador.
 - **Logo (300×300):** `store/screenshots/logo-300x300.png`
-- **Capturas (1280×800):** `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png`, `03-plan-pro.png`
+- **Capturas (1280×800):** `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(no subir `03-plan-pro.png` en modo gratuito)*
 - **Mosaico promocional pequeño (440×280):** `store/screenshots/promo-440x280.png`
 - **Mosaico promocional grande / destacada (1400×560):** `store/screenshots/destacada-1400x560.png`
 - **Términos de búsqueda:** `extraer datos web`, `web scraper`, `exportar a excel`, `tabla a csv`, `extraer tabla`
@@ -63,30 +62,28 @@ Certifica las tres declaraciones (no se venden datos, no se usan para fines ajen
 **Descripción:**
 
 ```
-ChalaScrape convierte los datos de una página web en un archivo de Excel o CSV. Abre una página con una tabla, un listado o tarjetas de productos, haz clic en el icono y la extensión detecta sola los datos repetidos, los resalta en la página y te los muestra en una tabla lista para exportar.
+ChalaScrape convierte los datos de una página web en un archivo de Excel (.xlsx) o CSV. Abre una página con una tabla, un listado o tarjetas de productos, haz clic en el icono y la extensión detecta sola los datos repetidos, los resalta en la página y te los muestra en una tabla lista para exportar.
+
+100 % gratis con todas las funciones incluidas y procesamiento 100 % local en tu navegador, sin envío de datos.
 
 QUÉ HACE
 • Detección automática de tablas, listas y tarjetas repetidas (productos, directorios, resultados).
 • Resalta en la página el bloque detectado. Con «Cambiar selección» alternas entre los grupos que encontró.
 • Extrae el texto visible, los enlaces y las direcciones de las imágenes.
 • Vista previa en el panel lateral: renombra columnas y elimina las que no necesites antes de exportar.
-• Exporta a CSV (UTF-8, compatible con Excel: conserva tildes y ñ) y a Excel (.xlsx).
+• Exporta filas ilimitadas a CSV (UTF-8, compatible con Excel: conserva tildes y ñ) y a Excel (.xlsx) nativo.
 • Paginación automática: selecciona el botón «Siguiente» de la página o activa el scroll infinito, y la extensión va acumulando las filas.
 
 PRIVACIDAD
-• La extracción ocurre en tu navegador. El contenido de las páginas nunca se envía a ningún servidor.
+• Procesamiento 100 % local en tu navegador. No envía ni guarda datos en ningún servidor.
 • Solo lee la pestaña en la que haces clic en el icono. No pide acceso a todos tus sitios.
-• Sin analítica y sin publicidad.
-
-PLANES
-• Gratis: detección y vista previa ilimitadas. Exporta a CSV hasta 50 filas por archivo.
-• Pro (opcional, pago único de US$9.99 con PayPal): filas ilimitadas, paginación automática, scroll infinito y exportación a Excel (.xlsx). Se activa con una clave de licencia; la extensión la valida contra chalascrape.vercel.app.
+• Sin cuentas, sin analítica y sin publicidad.
 
 LO QUE DEBES SABER
 • Tú decides qué páginas extraer. Respeta los términos de uso de cada sitio y las leyes de protección de datos que te apliquen.
 • Las páginas internas del navegador y las tiendas de extensiones no se pueden leer.
 
-Política de privacidad y reembolsos: https://chalascrape.vercel.app/privacy.html
+Política de privacidad: https://chalascrape.vercel.app/privacy.html
 ```
 
 ## 6. Ficha de la tienda — English
@@ -97,54 +94,50 @@ Política de privacidad y reembolsos: https://chalascrape.vercel.app/privacy.htm
 **Description:**
 
 ```
-ChalaScrape turns the data on a web page into an Excel or CSV file. Open a page with a table, a listing or product cards, click the icon, and the extension automatically detects the repeating data, highlights it on the page and shows it in a table ready to export.
+ChalaScrape turns the data on a web page into an Excel (.xlsx) or CSV file. Open a page with a table, a listing or product cards, click the icon, and the extension automatically detects the repeating data, highlights it on the page and shows it in a table ready to export.
+
+100% free with all features unlocked and 100% local processing in your browser, with zero data sent externally.
 
 WHAT IT DOES
 • Automatic detection of tables, lists and repeated cards (products, directories, search results).
 • Highlights the detected block on the page. "Change selection" cycles through the groups it found.
 • Extracts visible text, links and image URLs.
 • Preview in the side panel: rename columns and delete the ones you do not need before exporting.
-• Exports to CSV (UTF-8, Excel-compatible, keeps accented characters) and Excel (.xlsx).
+• Exports unlimited rows to CSV (UTF-8, Excel-compatible, keeps accented characters) and native Excel (.xlsx).
 • Auto-pagination: select the page's "Next" button or turn on infinite scroll, and the extension keeps collecting rows.
 
 PRIVACY
-• Extraction happens in your browser. Page content is never sent to any server.
+• 100% local in your browser. Zero data is transmitted to any server.
 • It only reads the tab where you click the icon. It does not ask for access to all your sites.
-• No analytics and no ads.
-
-PLANS
-• Free: unlimited detection and preview. Exports to CSV up to 50 rows per file.
-• Pro (optional, one-time payment of US$9.99 via PayPal): unlimited rows, auto-pagination, infinite scroll and Excel (.xlsx) export. Activated with a license key, which the extension validates against chalascrape.vercel.app.
+• No accounts, no analytics and no ads.
 
 GOOD TO KNOW
 • You decide which pages to extract. Respect each site's terms of use and the data-protection laws that apply to you.
 • Internal browser pages and extension stores cannot be read.
 
-Privacy policy and refunds: https://chalascrape.vercel.app/privacy.html
+Privacy policy: https://chalascrape.vercel.app/privacy.html
 ```
 
 ## 7. Notas para certificación (pegar en inglés)
 
 ```
-No account or credentials are needed to test the core feature (free plan).
-
-Optional paid plan: the extension offers an optional Pro license (one-time US$9.99, paid with PayPal at https://chalascrape.vercel.app). It only removes the free plan's 50-row export limit and unlocks Excel export and auto-pagination. The payment happens on that website, not inside the extension.
+No account, credentials, or payments are needed. ChalaScrape v1.0.2 is 100% free with all features unlocked and runs 100% locally in the browser.
 
 How to test:
 1. Open any page with a table or a listing, for example https://books.toscrape.com/ or a Wikipedia article with a table.
 2. Click the ChalaScrape toolbar icon. The side panel opens, the repeating data is outlined in cyan on the page and its rows appear in the preview table.
 3. Click "Change selection" to cycle through other groups detected on the same page.
 4. Rename a column by typing in its header, or remove one with the × button.
-5. Click "Export CSV". A .csv file is downloaded (free plan: first 50 rows).
-6. "Export Excel" and "Auto-pagination" open the upgrade dialog on the free plan.
+5. Click "Export CSV" or "Export Excel" to download all detected rows locally without limits.
+6. Optionally test "Auto-pagination" ("Next" button selection or infinite scroll).
 
 Permissions: only activeTab, scripting, sidePanel and storage. No host permissions and no content scripts declared in the manifest; the detector script is injected into a tab only after the user clicks the toolbar icon on it.
 
-Server dependency: the free plan makes no network requests. With a Pro license, the extension sends only the license key to https://chalascrape.vercel.app/api/paypal to validate it (on activation and at most once a day). Page content never leaves the browser.
+Server dependency / network traffic: none. All extraction, pagination and file generation happen locally in the browser with zero network requests.
 
 Remote code: none. lib/xlsx.full.min.js is the unmodified SheetJS Community Edition 0.20.3 library (Apache-2.0), bundled locally to build the .xlsx and .csv files.
 
-Data: no analytics, no ads, no personal data collected.
+Data: no analytics, no ads, no personal data collected or transmitted.
 ```
 
 ## 8. Antes de pulsar «Publicar»

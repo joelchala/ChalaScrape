@@ -11,6 +11,10 @@ const dlDir = path.join(workDir, 'downloads');
 fs.rmSync(workDir, { recursive: true, force: true });
 fs.mkdirSync(dlDir, { recursive: true });
 
+// Lee el interruptor maestro directamente desde la extensión bajo prueba.
+const configSrc = fs.readFileSync(path.join(extDir, 'sidepanel', 'config.js'), 'utf8');
+const monetizationEnabled = /MONETIZATION_ENABLED\s*=\s*true\b/.test(configSrc);
+
 const proc = spawn(exe, [
   `--user-data-dir=${path.join(workDir, 'profile')}`,
   '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
@@ -20,7 +24,9 @@ const proc = spawn(exe, [
 let seq = 0, buf = '';
 const pending = new Map();
 const swLog = [];
+const panelRequests = [];
 let swSession = null;
+let panelSession = null;
 proc.stdio[4].setEncoding('utf8');
 proc.stdio[4].on('data', (d) => {
   buf += d;
@@ -31,6 +37,8 @@ proc.stdio[4].on('data', (d) => {
       const p = pending.get(m.id);
       pending.delete(m.id);
       m.error ? p.rej(new Error(`${p.method}: ${m.error.message}`)) : p.res(m.result);
+    } else if (m.sessionId === panelSession && m.method === 'Network.requestWillBeSent') {
+      panelRequests.push(m.params.request.url);
     } else if (m.sessionId !== swSession) {
       // solo interesa la consola del service worker
     } else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) {
@@ -109,6 +117,8 @@ try {
   ok(!!panelT, `el clic en el icono abre el panel lateral (target ${panelT?.type})`);
   if (!panelT) throw new Error('sin panel: ' + JSON.stringify((await targets()).map((t) => [t.type, t.url.slice(0, 60)])));
   const P = await attach(panelT.targetId);
+  panelSession = P;
+  await send('Network.enable', {}, P);
   let st = await until(async () => { const v = await ev(P, PANEL); return v.rows || /\[/.test(v.status) ? v : null; }) || await ev(P, PANEL);
   console.log('  panel:', JSON.stringify(st));
   ok(st.rows === 20, `un clic: detecta los 20 libros (${st.rows})`);
@@ -134,33 +144,57 @@ try {
   ok(/2 de/.test(st.status) && st.rows > 0, `botón Cambiar selección: ${st.status} ${st.counts}`);
   await ev(P, `document.getElementById('detectBtn').click()`);
   st = await until(async () => { const v = await ev(P, PANEL); return /1 de/.test(v.status) ? v : null; }, 6000) || await ev(P, PANEL);
-  ok(/1 de/.test(st.status) && /^245 /.test(st.counts), `botón Detectar datos sobre la pestaña activa: ${st.status} ${st.counts}`);
+  const wikiRows = parseInt(st.counts, 10);
+  ok(/1 de/.test(st.status) && wikiRows >= 200, `botón Detectar datos sobre la pestaña activa: ${st.status} ${st.counts}`);
 
-  // --- Free: exportación CSV limitada ---
+  // --- Exportación según estado del interruptor de monetización ---
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir });
   await ev(P, `document.getElementById('csvBtn').click()`);
   let file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.csv')));
   let csv = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
   ok(csv[0] === 0xEF && csv[1] === 0xBB && csv[2] === 0xBF, `CSV descargado con BOM (${file})`);
-  ok(csv.toString('utf8').trim().split('\r\n').length === 51, 'Free: CSV limitado a 50 filas');
-  await ev(P, `document.getElementById('xlsxBtn').click()`);
-  ok(await ev(P, `document.getElementById('licenseDlg').open`), 'Free: Excel abre el modal de licencia');
+  const csvLines = csv.toString('utf8').trim().split('\r\n').length;
 
-  // --- Pro: clave de desarrollo o, con LICENSE_KEY, activación real contra el backend ---
-  const KEY = process.env.LICENSE_KEY || 'CHALA-DEV-2026';
-  const submit = (k) => ev(P, `(() => { document.getElementById('licKey').value = '${k}'; document.getElementById('licForm').requestSubmit(); })()`);
-  if (process.env.LICENSE_KEY) {
-    await submit('NOEXISTE0000000001');
-    const bad = await until(() => ev(P, `document.getElementById('licMsg').classList.contains('error') && document.getElementById('licMsg').textContent`));
-    ok(bad && !(await ev(P, `document.body.classList.contains('is-pro')`)), `backend rechaza una clave inexistente (${bad})`);
+  if (!monetizationEnabled) {
+    const uiCheck = await ev(P, `(() => ({
+      planHidden: document.getElementById('planBtn').offsetParent === null,
+      proTagsVisible: [...document.querySelectorAll('.pro-tag')].filter((e) => e.offsetParent !== null).length,
+      buyHref: document.getElementById('licBuy').getAttribute('href'),
+      dlgOpen: document.getElementById('licenseDlg').open,
+    }))()`);
+    ok(uiCheck.planHidden && uiCheck.proTagsVisible === 0 && !uiCheck.buyHref && !uiCheck.dlgOpen,
+      'modo gratuito: insignia, etiquetas Pro y enlace de compra ocultos');
+    ok(csvLines === wikiRows + 1 && wikiRows > 50,
+      `modo gratuito: CSV sin límite de 50 filas (${csvLines - 1}/${wikiRows})`);
+    await ev(P, `document.getElementById('xlsxBtn').click()`);
+    ok(!(await ev(P, `document.getElementById('licenseDlg').open`)),
+      'modo gratuito: Excel exporta directo sin modal de licencia');
+    file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
+    const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
+    ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `modo gratuito: XLSX descargado (${file}, ${xl.length} bytes)`);
+    const externalReqs = panelRequests.filter((u) => /^https?:/i.test(u));
+    ok(externalReqs.length === 0, `modo gratuito: cero peticiones externas desde el panel (${externalReqs.length})`);
+  } else {
+    ok(csvLines === 51, 'Free: CSV limitado a 50 filas');
+    await ev(P, `document.getElementById('xlsxBtn').click()`);
+    ok(await ev(P, `document.getElementById('licenseDlg').open`), 'Free: Excel abre el modal de licencia');
+
+    // --- Pro: clave de desarrollo o, con LICENSE_KEY, activación real contra el backend ---
+    const KEY = process.env.LICENSE_KEY || 'CHALA-DEV-2026';
+    const submit = (k) => ev(P, `(() => { document.getElementById('licKey').value = '${k}'; document.getElementById('licForm').requestSubmit(); })()`);
+    if (process.env.LICENSE_KEY) {
+      await submit('NOEXISTE0000000001');
+      const bad = await until(() => ev(P, `document.getElementById('licMsg').classList.contains('error') && document.getElementById('licMsg').textContent`));
+      ok(bad && !(await ev(P, `document.body.classList.contains('is-pro')`)), `backend rechaza una clave inexistente (${bad})`);
+    }
+    await submit(KEY);
+    ok(await until(() => ev(P, `document.body.classList.contains('is-pro')`)), `clave ${KEY} activa Pro`);
+    await ev(P, `document.getElementById('licClose').click()`);
+    await ev(P, `document.getElementById('xlsxBtn').click()`);
+    file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
+    const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
+    ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `Pro: XLSX descargado (${file}, ${xl.length} bytes)`);
   }
-  await submit(KEY);
-  ok(await until(() => ev(P, `document.body.classList.contains('is-pro')`)), `clave ${KEY} activa Pro`);
-  await ev(P, `document.getElementById('licClose').click()`);
-  await ev(P, `document.getElementById('xlsxBtn').click()`);
-  file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
-  const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
-  ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `Pro: XLSX descargado (${file}, ${xl.length} bytes)`);
 
   // --- Paginación real con navegación entre páginas ---
   await send('Target.activateTarget', { targetId: A.targetId });

@@ -1,5 +1,6 @@
 // ChalaScrape — panel lateral: vista previa editable, paginación automática y exportación.
-import { initLicense, openLicense } from './license.js';
+import { MONETIZATION_ENABLED } from './config.js';
+import { initLicense, isPro, openLicense } from './license.js';
 
 const FREE_ROWS = 50;     // tope de filas por archivo en el plan Free
 const PREVIEW_ROWS = 100; // filas que se pintan en la vista previa
@@ -12,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Todo el estado persistente vive en chrome.storage.local bajo "data".
 // shortcut: storage.local tiene cupo de ~10 MB; pasar a IndexedDB si los datasets crecen más.
 let state = { cols: [], rows: [], hidden: [], group: null, next: null, mode: 'next', delay: 2, acc: false };
-let pro = false;
+let pro = isPro();
 let tabId = null;
 let running = false;
 let seen = new Set(); // firmas de filas ya acumuladas (evita duplicados entre páginas / scrolls)
@@ -146,8 +147,11 @@ function render() {
   $('counts').textContent = has ? t('counts', rows.length, cols.length) : '';
   $('more').textContent = rows.length > PREVIEW_ROWS ? t('previewMore', PREVIEW_ROWS, rows.length) : '';
 
-  document.body.classList.toggle('is-pro', pro);
-  $('planBtn').textContent = t(pro ? 'planPro' : 'planFree');
+  const hasPro = isPro();
+  document.body.classList.toggle('is-pro', hasPro);
+  document.body.classList.toggle('monetization-off', !MONETIZATION_ENABLED);
+  $('planBtn').hidden = !MONETIZATION_ENABLED;
+  if (MONETIZATION_ENABLED) $('planBtn').textContent = t(hasPro ? 'planPro' : 'planFree');
   $('mode').value = state.mode;
   $('delay').value = state.delay;
   $('delayOut').textContent = `${Number(state.delay).toFixed(1)} s`;
@@ -207,7 +211,7 @@ async function waitLoaded() {
 
 async function run() {
   if (running) { running = false; return; }
-  if (!pro) return openLicense();
+  if (!isPro()) return openLicense();
   if (!state.group) return status(t('statusNone'));
   if (state.mode === 'next' && !state.next) return status(t('errPickNext'));
 
@@ -258,8 +262,9 @@ function download(blob, filename) {
 }
 
 function exportFile(kind) {
-  if (kind === 'xlsx' && !pro) return openLicense();
-  const rows = pro ? state.rows : state.rows.slice(0, FREE_ROWS);
+  const hasPro = isPro();
+  if (kind === 'xlsx' && !hasPro) return openLicense();
+  const rows = hasPro ? state.rows : state.rows.slice(0, FREE_ROWS);
   const fix = kind === 'csv' ? csvSafe : (v) => v.slice(0, XLSX_CELL_MAX);
   const aoa = [state.cols.map((c) => c.name), ...rows.map((r) => state.cols.map((_, i) => fix(r[i] ?? '')))];
   const sheet = XLSX.utils.aoa_to_sheet(aoa);
@@ -273,7 +278,7 @@ function exportFile(kind) {
     // BOM UTF-8: sin él Excel abre el CSV como ANSI y rompe tildes y "ñ".
     download(new Blob(['﻿', XLSX.utils.sheet_to_csv(sheet, { RS: '\r\n' })], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
   }
-  if (!pro && state.rows.length > FREE_ROWS) status(t('freeLimit', FREE_ROWS, state.rows.length));
+  if (!hasPro && state.rows.length > FREE_ROWS) status(t('freeLimit', FREE_ROWS, state.rows.length));
 }
 
 // ---------- Inicio ----------
@@ -281,7 +286,6 @@ function exportFile(kind) {
 async function init() {
   document.documentElement.lang = chrome.i18n.getUILanguage();
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
-  $('planBtn').title = t('planTitle');
 
   $('detectBtn').addEventListener('click', () => detect('detect'));
   $('cycleBtn').addEventListener('click', () => detect('cycle'));
@@ -290,7 +294,10 @@ async function init() {
   $('runBtn').addEventListener('click', run);
   $('csvBtn').addEventListener('click', () => exportFile('csv'));
   $('xlsxBtn').addEventListener('click', () => exportFile('xlsx'));
-  $('planBtn').addEventListener('click', openLicense);
+  if (MONETIZATION_ENABLED) {
+    $('planBtn').title = t('planTitle');
+    $('planBtn').addEventListener('click', openLicense);
+  }
   $('mode').addEventListener('change', (e) => { state.mode = e.target.value; render(); save(); });
   $('delay').addEventListener('input', (e) => { state.delay = Number(e.target.value); render(); save(); });
 
