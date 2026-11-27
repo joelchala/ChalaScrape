@@ -222,6 +222,7 @@ function testPackages() {
   assert.equal(ff.manifest.version, pkgVersion);
   assert.equal(ff.manifest.host_permissions, undefined, 'sin host_permissions en Firefox');
   assert.deepEqual(ff.manifest.permissions, ['activeTab', 'scripting', 'storage']);
+  assert.equal(ff.manifest.browser_specific_settings?.gecko?.strict_min_version, '140.0', 'Firefox debe exigir 140.0+');
   assert.deepEqual(
     ff.manifest.browser_specific_settings?.gecko?.data_collection_permissions,
     { required: ['none'] },
