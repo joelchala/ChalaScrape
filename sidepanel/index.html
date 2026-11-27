@@ -48,10 +48,16 @@
 
     <section class="card">
       <h2><span data-i18n="preview"></span> <span id="counts" class="counter"></span></h2>
-      <label class="toggle">
-        <input id="dedupe" type="checkbox" checked>
-        <span data-i18n="dedupe"></span>
-      </label>
+      <div class="toggles">
+        <label class="toggle">
+          <input id="dedupe" type="checkbox" checked>
+          <span data-i18n="dedupe"></span>
+        </label>
+        <label class="toggle">
+          <input id="cleanTypes" type="checkbox" checked>
+          <span data-i18n="cleanTypes"></span>
+        </label>
+      </div>
       <p id="empty" class="muted" data-i18n="empty"></p>
       <div id="tableWrap" class="table-wrap" tabindex="0">
         <table id="grid"><thead></thead><tbody></tbody></table>

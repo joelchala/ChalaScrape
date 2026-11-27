@@ -4,7 +4,11 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const XLSX = require(path.resolve(import.meta.dirname, '..', 'lib/xlsx.full.min.js'));
 
 const args = process.argv.slice(2);
 const liveMode = args.includes('--live');
@@ -70,6 +74,8 @@ proc.stdio[4].on('data', (d) => {
       m.error ? p.rej(new Error(`${p.method}: ${m.error.message}`)) : p.res(m.result);
     } else if (m.sessionId === panelSession && m.method === 'Network.requestWillBeSent') {
       panelRequests.push(m.params.request.url);
+    } else if (m.sessionId === panelSession && m.method === 'Runtime.exceptionThrown') {
+      swLog.push('[panel-exception] ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
     } else if (m.sessionId !== swSession) {
       // solo interesa la consola del service worker
     } else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) {
@@ -153,12 +159,19 @@ const IDB_DATA = `new Promise((res, rej) => {
 
 // Limpia el panel (confirmando #confirmDlg si estaba abierto), abre la URL y dispara clic del icono.
 async function resetAndDetect(extId, P, url, expectedRows = null) {
-  await ev(P, `document.getElementById('clearBtn').click()`);
-  await until(() => ev(P, `document.getElementById('confirmDlg').open || document.querySelectorAll('#grid tbody tr').length === 0`), 2000);
-  if (await ev(P, `document.getElementById('confirmDlg').open`)) {
-    await ev(P, `document.getElementById('confirmOk').click()`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await until(() => ev(P, `!document.getElementById('clearBtn').disabled`), 4000);
+    await ev(P, `document.getElementById('clearBtn').click()`);
+    await until(() => ev(P, `document.getElementById('confirmDlg').open || document.querySelectorAll('#grid tbody tr').length === 0`), 2000);
+    if (await ev(P, `document.getElementById('confirmDlg').open`)) {
+      await ev(P, `document.getElementById('confirmOk').click()`);
+    }
+    const okClear = await until(
+      async () => (await ev(P, PANEL)).rows === 0 && !(await ev(P, `document.getElementById('confirmDlg').open`)),
+      4000
+    );
+    if (okClear) break;
   }
-  await until(async () => (await ev(P, PANEL)).rows === 0 && !(await ev(P, `document.getElementById('confirmDlg').open`)), 5000);
   const tab = await openTab(url);
   await click(extId, tab);
   const st = await until(async () => {
@@ -472,6 +485,59 @@ try {
   ok(largeNodes >= 20000 && parseInt(st.counts, 10) === 300,
     `large-dom.html: ${largeNodes} nodos, 300 filas detectadas en ${st.detectMs} ms`);
   console.log(`BENCHMARK large-dom.html: totalNodes=${largeNodes}, findCandidatesMs=${st.detectMs}`);
+
+  // --- 15. Limpieza de tipos por columna y verificación SheetJS en .xlsx ---
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/typed-data.html`, 3);
+  const ambigCount = await ev(P, `document.querySelectorAll('#grid th .col-ambig:not([hidden])').length`);
+  ok(ambigCount === 2, `typed-data.html: detecta 2 columnas ambiguas (${ambigCount})`);
+
+  await ev(P, `(() => {
+    const selects = [...document.querySelectorAll('#grid th select.col-type')];
+    selects[6].value = 'number:es';
+    selects[6].dispatchEvent(new Event('change'));
+    selects[7].value = 'date:dmy';
+    selects[7].dispatchEvent(new Event('change'));
+  })()`);
+  await until(async () => (await ev(P, `document.querySelectorAll('#grid th .col-ambig:not([hidden])').length`)) === 0, 3000);
+  const ambigAfter = await ev(P, `document.querySelectorAll('#grid th .col-ambig:not([hidden])').length`);
+  const typedIdb = await ev(P, IDB_DATA);
+  ok(ambigAfter === 0 && typedIdb?.rows?.[0]?.[3] === 'RD$ 1,250.00' && typedIdb?.rows?.[0]?.[4] === '15%',
+    `typed-data.html: resuelve ambigüedad y conserva texto original en IndexedDB`);
+
+  for (const f of fs.readdirSync(dlDir)) if (f.endsWith('.xlsx')) fs.unlinkSync(path.join(dlDir, f));
+  await ev(P, `document.getElementById('xlsxBtn').click()`, true);
+  const typedXlsxName = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
+  const typedBuf = typedXlsxName ? fs.readFileSync(path.join(dlDir, typedXlsxName)) : Buffer.alloc(0);
+  const wbTyped = XLSX.read(typedBuf, { type: 'buffer' });
+  const shTyped = wbTyped.Sheets.ChalaScrape;
+  const wbTypedDates = XLSX.read(typedBuf, { type: 'buffer', cellDates: true });
+  const shTypedDates = wbTypedDates.Sheets.ChalaScrape;
+  const xlsxTypedOk = Boolean(
+    shTyped &&
+    shTyped.A2?.t === 's' && shTyped.A2?.v === '00123' &&
+    shTyped.B2?.t === 's' && shTyped.B2?.v === '4111111111111111' &&
+    shTyped.C2?.t === 's' && shTyped.C2?.v === '809-555-1234' &&
+    shTyped.D2?.t === 'n' && shTyped.D2?.v === 1250 &&
+    shTyped.D4?.t === 'n' && shTyped.D4?.v === -250 &&
+    shTyped.E2?.t === 'n' && shTyped.E2?.v === 0.15 &&
+    shTyped.E3?.t === 'n' && shTyped.E3?.v === 0.155 &&
+    shTyped.F2?.t === 'n' && shTyped.F2?.v === 46353 &&
+    shTyped.G2?.t === 'n' && shTyped.G2?.v === 1234 &&
+    shTypedDates.F2?.v?.toISOString().slice(0, 10) === '2026-11-27' &&
+    shTypedDates.H2?.v?.toISOString().slice(0, 10) === '2026-06-05'
+  );
+  ok(xlsxTypedOk, `typed-data.html: .xlsx tipado verificado con SheetJS (${typedXlsxName})`);
+
+  await ev(P, `(() => { const ct = document.getElementById('cleanTypes'); ct.checked = false; ct.dispatchEvent(new Event('change')); })()`);
+  await sleep(100);
+  for (const f of fs.readdirSync(dlDir)) if (f.endsWith('.xlsx')) fs.unlinkSync(path.join(dlDir, f));
+  await ev(P, `document.getElementById('xlsxBtn').click()`, true);
+  const rawXlsxName = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
+  const rawBuf = rawXlsxName ? fs.readFileSync(path.join(dlDir, rawXlsxName)) : Buffer.alloc(0);
+  const shRaw = XLSX.read(rawBuf, { type: 'buffer' }).Sheets.ChalaScrape;
+  ok(Boolean(shRaw && shRaw.D2?.t === 's' && shRaw.D2?.v === 'RD$ 1,250.00' && shRaw.F2?.t === 's' && shRaw.F2?.v === '27/11/2026' && shRaw.G2?.t === 's' && shRaw.G2?.v === '1.234'),
+    `typed-data.html: con cleanTypes=false exporta texto original sin pérdida (${rawXlsxName})`);
+  await ev(P, `(() => { const ct = document.getElementById('cleanTypes'); ct.checked = true; ct.dispatchEvent(new Event('change')); })()`);
 
   // --- Opcional --live: sitios reales ---
   if (liveMode) {

@@ -42,7 +42,7 @@ export function createMerger({ getState, t }) {
   function merge(res, replace = false, { scroll = false } = {}) {
     const state = getState();
     if (replace) {
-      Object.assign(state, { cols: [], rows: [], hidden: [], acc: false });
+      Object.assign(state, { cols: [], rows: [], hidden: [], colTypes: {}, acc: false });
       seen = new Set();
       lastBatchSigs = [];
       scrollOffset = 0;

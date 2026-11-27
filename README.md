@@ -6,9 +6,9 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 | Carpeta | Qué es |
 |---|---|
-| `manifest.json`, `background.js` | Manifest V3 (`v1.2.0`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
+| `manifest.json`, `background.js` | Manifest V3 (`v1.3.0`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
 | `content/` | Detector robusto (`dom.js`, `detector.js`, `overlay.css`): respaldo estructural (Tailwind/hash), rejillas ARIA, Shadow DOM abierto, iframes del mismo origen, aviso de cross-origin y selección manual. |
-| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), vista previa editable, paginación y licencias inactivas (`index.html`, `styles.css`, `app.js`, `license.js`). |
+| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), fusión y deduplicación (`merge.js`), paginación y resolución de frame (`paginate.js`), UI y diálogos (`ui.js`), limpieza de tipos (`types.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), orquestador (`app.js`) y licencias inactivas (`index.html`, `styles.css`, `license.js`). |
 | `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
 | `lib/` | SheetJS 0.20.3 (`xlsx.full.min.js`), incluido localmente. |
 | `_locales/` | Español (`es`, por defecto) e inglés (`en`). |
@@ -17,22 +17,28 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
 1. **Chrome / Edge:** abre `chrome://extensions` (o `edge://extensions`), activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y elige la raíz de este repositorio.
-2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.2.0-firefox.zip`.
+2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.3.0-firefox.zip`.
 3. Abre una página con un listado y haz clic en el icono de ChalaScrape.
 
 ## Estado y tiendas
 
-- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.2.0` en desarrollo) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
-- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.2.0.zip`)*.
+- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.3.0` en desarrollo) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
+- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.3.0.zip`)*.
 - **Mozilla Firefox Add-ons (AMO):** envío registrado en revisión (`chalascrape`, ID `3141737`, `chalascrape@chaladev.site`, `sidebar_action`).
 - **Chrome Web Store:** en espera por límite de cupo de publicaciones en la cuenta. Detalle en [store/LISTING.md](store/LISTING.md) y [store/CHROME.md](store/CHROME.md).
 - **Sitio oficial (Suite Chala):** [chaladev.site](https://chaladev.site/) · **Contacto:** [info@chaladev.site](mailto:info@chaladev.site)
-- **Versión `1.2.0`** (modo 100 % gratuito y 100 % local): detector con huella estructural, selección manual de contenedor, soporte para rejillas ARIA, Shadow DOM abierto, iframes del mismo origen (con aviso en cross-origin) y listas virtualizadas.
+- **Versión `1.3.0`** (modo 100 % gratuito y 100 % local): limpieza de tipos no destructiva por columna para Excel (`.xlsx`), detector con huella estructural, selección manual de contenedor, soporte para rejillas ARIA, Shadow DOM abierto, iframes del mismo origen (con aviso en cross-origin) y listas virtualizadas.
+
+## Limpieza de tipos por columna (no destructiva)
+
+- IndexedDB conserva siempre las cadenas originales extraídas de la página.
+- Al activar **Limpieza de tipos (Excel)**, la extensión infiere por columna (umbral mínimo del 80 % de celdas no vacías; en la vista previa usa una muestra acotada con caché y al exportar recorre todo el dataset) números (`es`, `en`, `fr` y negativos contables), monedas, porcentajes y fechas (en serie UTC sin desfase de zona horaria), y señala en la cabecera cualquier columna ambigua (por ejemplo `1.234`, `1,500` o `05/06/2026`) para que el usuario elija el formato regional. Ceros a la izquierda (`00123`), teléfonos y números con más de 15 dígitos significativos permanecen como texto. Fechas con hora (`2026-11-27 14:30`) y fechas con nombre de mes (`27 nov 2026`, `Nov 27, 2026`) se conservan como texto en esta versión.
+- **CSV, TSV y JSON conservan el texto original** sin alteraciones para preservar el dato crudo en texto plano y no romper delimitadores ni formatos locales, mientras que **`.xlsx`** escribe los valores numéricos y fechas reales con su formato de celda (`z`) respetando decimales y ausencia de separadores de miles (por ejemplo años como `2026` usan formato `"0"`).
 
 ## Modo gratuito e interruptor de monetización
 

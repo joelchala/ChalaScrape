@@ -13,6 +13,7 @@ import { initLicense, isPro, openLicense } from './license.js';
 import { createMerger, formatDupSuffix } from './merge.js';
 import { checkKeyVersionCompatibility, resolveGroupFrameId, runPagination } from './paginate.js';
 import { KEY_VERSION, clearDataset, loadAndMigrate, saveDataset, saveSettings } from './storage.js';
+import { PREVIEW_INFER_SAMPLE, resolveColumnPlans } from './types.js';
 import { $, askConfirm, createPanelRenderer, setDetectMs, setStatus as status } from './ui.js';
 
 const FREE_ROWS = 50;     // tope de filas por archivo en el plan Free
@@ -25,11 +26,13 @@ let state = {
   cols: [],
   rows: [],
   hidden: [],
+  colTypes: {},
   group: null,
   next: null,
   mode: 'next',
   delay: 2,
   dedupe: true,
+  cleanTypes: true,
   acc: false,
   keyVersion: KEY_VERSION,
 };
@@ -42,8 +45,17 @@ let allCandidates = [];
 let candIdx = 0;
 let keyVersionMismatch = false;
 let crossOriginNotice = false;
+let planRev = 0;
+let cachedPlansKey = '';
+let cachedPlans = [];
 
 const merger = createMerger({ getState: () => state, t });
+
+// Envuelve merger.merge para invalidar la caché de tipos inferidos al mutar filas o columnas.
+function applyMerge(...args) {
+  planRev++;
+  return merger.merge(...args);
+}
 
 // Muestra un mensaje claro si IndexedDB o storage.local alcanza su límite de cuota.
 function handleStorageError(err) {
@@ -56,6 +68,7 @@ function saveDatasetState() {
     cols: state.cols,
     rows: state.rows,
     hidden: state.hidden,
+    colTypes: state.colTypes || {},
     group: state.group,
     next: state.next,
     acc: state.acc,
@@ -67,7 +80,12 @@ function saveDatasetState() {
 
 // Persiste únicamente las preferencias livianas del panel en chrome.storage.local.
 function saveSettingsState() {
-  return saveSettings({ mode: state.mode, delay: state.delay, dedupe: state.dedupe }).catch(handleStorageError);
+  return saveSettings({
+    mode: state.mode,
+    delay: state.delay,
+    dedupe: state.dedupe,
+    cleanTypes: state.cleanTypes !== false,
+  }).catch(handleStorageError);
 }
 
 // ---------- Comunicación con la pestaña (vía background.js) ----------
@@ -116,15 +134,49 @@ const renderPanel = createPanelRenderer({
     saveDatasetState();
   },
   onDeleteCol: (i) => {
+    planRev++;
     merger.deleteCol(i);
+    render();
+    saveDatasetState();
+  },
+  onChangeColType: (colKey, value) => {
+    if (!state.colTypes || typeof state.colTypes !== 'object') state.colTypes = {};
+    if (value === 'auto') delete state.colTypes[colKey];
+    else state.colTypes[colKey] = value;
+    planRev++;
     render();
     saveDatasetState();
   },
 });
 
+// Calcula y cachea los planes de columna usando una muestra acotada para mantener fluido render().
+function getPreviewPlans() {
+  const clean = state.cleanTypes !== false;
+  const key = `${planRev}|${clean}`;
+  if (key !== cachedPlansKey) {
+    cachedPlansKey = key;
+    cachedPlans = resolveColumnPlans(
+      state.cols,
+      state.rows,
+      state.colTypes,
+      clean,
+      { maxSample: PREVIEW_INFER_SAMPLE }
+    );
+  }
+  return cachedPlans;
+}
+
 // Redibuja el panel lateral sincronizando controles, tabla de vista previa y avisos.
 function render() {
-  renderPanel({ state, running, exporting, hasPro: isPro(), keyVersionMismatch, crossOriginNotice });
+  renderPanel({
+    state,
+    running,
+    exporting,
+    hasPro: isPro(),
+    keyVersionMismatch,
+    crossOriginNotice,
+    colPlans: getPreviewPlans(),
+  });
 }
 
 // ---------- Detección ----------
@@ -135,7 +187,7 @@ async function selectCandidate(index) {
   if (!cand) return;
   await toAllFrames({ type: 'clear' }).catch(() => {});
   const res = await toTab({ type: 'selectGroup', group: { sel: cand.sel, key: cand.key } }, cand.frameId);
-  const { skipped } = merger.merge(res, true);
+  const { skipped } = applyMerge(res, true);
   state.group = res.group
     ? {
       sel: res.group.sel,
@@ -180,7 +232,7 @@ async function detect(type, onTab) {
         await selectCandidate(0);
       } else {
         await toAllFrames({ type: 'clear' }).catch(() => {});
-        merger.merge({ cols: [], rows: [] }, true);
+        applyMerge({ cols: [], rows: [] }, true);
         state.group = null;
         state.keyVersion = KEY_VERSION;
         keyVersionMismatch = false;
@@ -191,7 +243,7 @@ async function detect(type, onTab) {
       await selectCandidate(candIdx);
     } else {
       const res = await toTab({ type: 'cycle' });
-      const { skipped } = merger.merge(res, true);
+      const { skipped } = applyMerge(res, true);
       state.group = res.group ? { ...res.group, frameId: state.group?.frameId ?? 0 } : null;
       state.keyVersion = KEY_VERSION;
       keyVersionMismatch = false;
@@ -219,7 +271,7 @@ async function pickContainer() {
 // Limpia el dataset en memoria e IndexedDB tras confirmación si había acumulación activa.
 async function clearAll() {
   if (!(await okToDiscard())) return;
-  merger.merge({ cols: [], rows: [] }, true);
+  applyMerge({ cols: [], rows: [] }, true);
   state.group = state.next = null;
   state.keyVersion = KEY_VERSION;
   allCandidates = [];
@@ -258,7 +310,7 @@ function run() {
     openLicense,
     toTab,
     toAllFrames,
-    merge: (...args) => merger.merge(...args),
+    merge: (...args) => applyMerge(...args),
     render,
     saveDatasetState,
     status,
@@ -301,7 +353,8 @@ async function exportFile(kind) {
   try {
     const name = `chalascrape-${new Date().toLocaleDateString('sv')}`;
     if (kind === 'xlsx') {
-      const data = await buildXlsxAsync(XLSX, state.cols, rows, { onProgress });
+      const colPlans = resolveColumnPlans(state.cols, state.rows, state.colTypes, state.cleanTypes !== false);
+      const data = await buildXlsxAsync(XLSX, state.cols, rows, { onProgress, colPlans });
       download(
         new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
         `${name}.xlsx`
@@ -396,9 +449,16 @@ async function init() {
   $('dedupe').addEventListener('change', async (e) => {
     state.dedupe = e.target.checked;
     if (state.dedupe && state.rows.length > 0 && (await askConfirm(t('confirmDedupe')))) {
+      planRev++;
       merger.dedupeExistingRows();
       saveDatasetState();
     }
+    render();
+    saveSettingsState();
+  });
+  $('cleanTypes')?.addEventListener('change', (e) => {
+    state.cleanTypes = e.target.checked;
+    planRev++;
     render();
     saveSettingsState();
   });
@@ -421,7 +481,7 @@ async function init() {
           toAllFrames({ type: 'clear' }).catch(() => {});
           return;
         }
-        const { skipped } = merger.merge({ cols: msg.cols, rows: msg.rows }, true);
+        const { skipped } = applyMerge({ cols: msg.cols, rows: msg.rows }, true);
         state.group = {
           sel: msg.group.sel,
           key: msg.group.key,
@@ -447,6 +507,7 @@ async function init() {
     const { settings, dataset } = await loadAndMigrate();
     state = { ...state, ...settings, ...dataset };
     keyVersionMismatch = false;
+    planRev++;
     merger.syncFromRestored();
     if (state.rows.length) {
       if ((state.keyVersion ?? 1) !== KEY_VERSION && state.group) {

@@ -227,7 +227,79 @@ function testPackages() {
     }
   };
 
-  for (const [label, pkg] of [['Chromium', inspect(chromiumZip)], ['Firefox', inspect(firefoxZip)]]) {
+  // Recolecta todo archivo referenciado desde manifest.json, sidepanel/index.html, imports ES y background.js.
+  const collectReferencedFiles = (zipPath, manifest) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chalascrape-refs-'));
+    try {
+      execFileSync(tarExe, ['-xf', zipPath, '-C', dir]);
+      const refs = new Set();
+      const addRef = (rel) => {
+        if (!rel || /^(https?:|data:|chrome-extension:)/i.test(rel)) return;
+        refs.add(rel.replace(/^\.\//, '').replace(/\\/g, '/'));
+      };
+      const addIconMap = (map) => {
+        if (map && typeof map === 'object') Object.values(map).forEach(addRef);
+      };
+
+      addIconMap(manifest.icons);
+      addIconMap(manifest.action?.default_icon);
+      addIconMap(manifest.sidebar_action?.default_icon);
+      if (manifest.background?.service_worker) addRef(manifest.background.service_worker);
+      if (Array.isArray(manifest.background?.scripts)) manifest.background.scripts.forEach(addRef);
+      const panelPath = manifest.side_panel?.default_path || manifest.sidebar_action?.default_panel;
+      if (panelPath) addRef(panelPath);
+      if (manifest.default_locale) addRef(`_locales/${manifest.default_locale}/messages.json`);
+
+      const jsQueue = [];
+      if (panelPath && fs.existsSync(path.join(dir, panelPath))) {
+        const html = fs.readFileSync(path.join(dir, panelPath), 'utf8');
+        const panelDir = path.posix.dirname(panelPath);
+        for (const m of html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)) {
+          const target = m[1];
+          if (/^(https?:|data:|#)/i.test(target)) continue;
+          const resolved = path.posix.normalize(path.posix.join(panelDir, target));
+          addRef(resolved);
+          if (resolved.endsWith('.js')) jsQueue.push(resolved);
+        }
+      }
+
+      const visitedJs = new Set();
+      while (jsQueue.length) {
+        const relJs = jsQueue.shift();
+        if (visitedJs.has(relJs)) continue;
+        visitedJs.add(relJs);
+        const fullJs = path.join(dir, relJs);
+        if (!fs.existsSync(fullJs)) continue;
+        const code = fs.readFileSync(fullJs, 'utf8');
+        const baseDir = path.posix.dirname(relJs);
+        for (const m of code.matchAll(/(?:import|export)\s+[^'"]*?from\s+['"](\.[^'"]+)['"]/g)) {
+          const resolved = path.posix.normalize(path.posix.join(baseDir, m[1]));
+          addRef(resolved);
+          if (resolved.endsWith('.js')) jsQueue.push(resolved);
+        }
+      }
+
+      const bgPath = manifest.background?.service_worker || manifest.background?.scripts?.[0];
+      if (bgPath && fs.existsSync(path.join(dir, bgPath))) {
+        const bgCode = fs.readFileSync(path.join(dir, bgPath), 'utf8');
+        for (const m of bgCode.matchAll(/(?:CSS_FILES|CONTENT_FILES|files)\s*[:=]\s*\[([^\]]+)\]/g)) {
+          for (const f of m[1].matchAll(/['"]([^'"]+\.(?:js|css))['"]/g)) addRef(f[1]);
+        }
+      }
+
+      return [...refs];
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  for (const [label, zipPath, pkg] of [
+    ['Chromium', chromiumZip, inspect(chromiumZip)],
+    ['Firefox', firefoxZip, inspect(firefoxZip)],
+  ]) {
+    for (const ref of collectReferencedFiles(zipPath, pkg.manifest)) {
+      assert.ok(pkg.allFiles.includes(ref), `ZIP ${label} debe incluir archivo referenciado: ${ref}`);
+    }
     assert.ok(!pkg.licenseJs.includes('CHALA-DEV-2026'), `ZIP ${label} no debe incluir CHALA-DEV-2026`);
     assert.ok(pkg.licenseJs.includes("const DEV_KEY = '';"), `ZIP ${label} debe neutralizar DEV_KEY`);
     assert.ok(pkg.licenseJs.includes("const SERVER = '';"), `ZIP ${label} debe neutralizar SERVER con monetización apagada`);

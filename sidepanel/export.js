@@ -6,6 +6,8 @@
  * Ruta: ChalaScrape/sidepanel/export.js
  */
 
+import { convertCellForXlsx } from './types.js';
+
 export const XLSX_CELL_MAX = 32767;
 export const LARGE_EXPORT_ROWS = 50_000;
 export const EXPORT_CHUNK_SIZE = 5_000;
@@ -131,7 +133,7 @@ export async function buildXlsxAsync(
   XLSX,
   cols,
   rows,
-  { onProgress, chunkSize = EXPORT_CHUNK_SIZE, cellMax = XLSX_CELL_MAX } = {}
+  { onProgress, chunkSize = EXPORT_CHUNK_SIZE, cellMax = XLSX_CELL_MAX, colPlans = null } = {}
 ) {
   const header = cols.map((c) => String(c?.name ?? '').slice(0, cellMax));
   const sheet = XLSX.utils.aoa_to_sheet([header]);
@@ -142,7 +144,12 @@ export async function buildXlsxAsync(
     for (let r = offset; r < end; r++) {
       const row = rows[r];
       const line = Array(cols.length);
-      for (let c = 0; c < cols.length; c++) line[c] = String(row[c] ?? '').slice(0, cellMax);
+      for (let c = 0; c < cols.length; c++) {
+        const plan = colPlans?.[c];
+        line[c] = plan && plan.effectiveType !== 'text'
+          ? convertCellForXlsx(row[c], plan, cellMax)
+          : String(row[c] ?? '').slice(0, cellMax);
+      }
       batch.push(line);
     }
     XLSX.utils.sheet_add_aoa(sheet, batch, { origin: -1 });

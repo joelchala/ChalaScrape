@@ -11,8 +11,17 @@ export const DB_VERSION = 1;
 export const STORE_NAME = 'dataset';
 export const DATASET_KEY = 'current';
 export const KEY_VERSION = 2;
-export const DEFAULT_SETTINGS = { mode: 'next', delay: 2, dedupe: true };
-export const EMPTY_DATASET = { cols: [], rows: [], hidden: [], group: null, next: null, acc: false, keyVersion: KEY_VERSION };
+export const DEFAULT_SETTINGS = { mode: 'next', delay: 2, dedupe: true, cleanTypes: true };
+export const EMPTY_DATASET = {
+  cols: [],
+  rows: [],
+  hidden: [],
+  colTypes: {},
+  group: null,
+  next: null,
+  acc: false,
+  keyVersion: KEY_VERSION,
+};
 
 // Determina si un error de almacenamiento corresponde a cuota excedida.
 export function isQuotaError(err) {
@@ -36,6 +45,7 @@ function normalizeDataset(raw, defaultKeyVersion = 1) {
     cols: Array.isArray(raw?.cols) ? raw.cols : [],
     rows: Array.isArray(raw?.rows) ? raw.rows : [],
     hidden: Array.isArray(raw?.hidden) ? raw.hidden : [],
+    colTypes: raw?.colTypes && typeof raw.colTypes === 'object' && !Array.isArray(raw.colTypes) ? raw.colTypes : {},
     group: raw?.group ?? null,
     next: raw?.next ?? null,
     acc: Boolean(raw?.acc),
@@ -117,6 +127,7 @@ export async function saveSettings(settings, storageLocal = chrome.storage.local
     mode: settings?.mode === 'scroll' ? 'scroll' : 'next',
     delay: Number(settings?.delay) || DEFAULT_SETTINGS.delay,
     dedupe: settings?.dedupe !== false,
+    cleanTypes: settings?.cleanTypes !== false,
   };
   try {
     await storageLocal.set({ settings: clean });

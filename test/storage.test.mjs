@@ -141,20 +141,27 @@ async function testStorageAndMigration() {
   assert.equal(first.migrated, true, 'migra desde storage.local.data en el primer arranque');
   assert.equal(first.dataset.rows.length, 2);
   assert.equal(first.keyVersionMismatch, true, 'dataset migrado de v1.0.x marca keyVersionMismatch');
-  assert.deepEqual(first.settings, { mode: 'scroll', delay: 2.5, dedupe: true });
+  assert.deepEqual(first.settings, { mode: 'scroll', delay: 2.5, dedupe: true, cleanTypes: true });
   assert.equal('data' in storageLocal._raw, false, 'elimina clave legacy data tras migrar');
-  assert.deepEqual(storageLocal._raw.settings, { mode: 'scroll', delay: 2.5, dedupe: true });
+  assert.deepEqual(storageLocal._raw.settings, { mode: 'scroll', delay: 2.5, dedupe: true, cleanTypes: true });
 
   const storedInIdb = await readDataset(idb);
   assert.equal(storedInIdb.rows.length, 2, 'las filas residen en IndexedDB');
+  assert.deepEqual(storedInIdb.colTypes, {}, 'colTypes inicia como mapa vacío');
 
   // Guardado con KEY_VERSION actual ya no reporta incompatibilidad al recargar.
-  await saveDataset({ cols: [{ key: 'c0', name: 'Nombre' }], rows: [['A']], keyVersion: KEY_VERSION }, idb);
+  await saveDataset(
+    { cols: [{ key: 'c0', name: 'Nombre' }], rows: [['A']], colTypes: { c0: 'number:es' }, keyVersion: KEY_VERSION },
+    idb
+  );
   storageLocal._raw.settings.dedupe = false;
+  storageLocal._raw.settings.cleanTypes = false;
   const second = await loadAndMigrate({ idb, storageLocal });
   assert.equal(second.migrated, false);
   assert.equal(second.keyVersionMismatch, false, 'keyVersion actual no reporta incompatibilidad');
   assert.equal(second.settings.dedupe, false);
+  assert.equal(second.settings.cleanTypes, false);
+  assert.deepEqual(second.dataset.colTypes, { c0: 'number:es' });
   assert.equal(second.dataset.rows.length, 1);
 
   await clearDataset(idb);

@@ -61,14 +61,38 @@ export function askConfirm(message) {
   });
 }
 
+const TYPE_OPTIONS = [
+  ['auto', 'typeAuto'],
+  ['text', 'typeText'],
+  ['number:en', 'typeNumEn'],
+  ['number:es', 'typeNumEs'],
+  ['number:fr', 'typeNumFr'],
+  ['currency:en', 'typeCurEn'],
+  ['currency:es', 'typeCurEs'],
+  ['percent:en', 'typePctEn'],
+  ['percent:es', 'typePctEs'],
+  ['date:dmy', 'typeDateDmy'],
+  ['date:mdy', 'typeDateMdy'],
+  ['date:iso', 'typeDateIso'],
+];
+const TYPE_NAME_KEYS = {
+  text: 'typeText',
+  number: 'typeNumber',
+  currency: 'typeCurrency',
+  percent: 'typePercent',
+  date: 'typeDate',
+};
+
 // Crea el renderizador de vista previa y controles del panel lateral evitando reconstruir encabezados sin cambios.
-export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRenameCol, onDeleteCol }) {
+export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRenameCol, onDeleteCol, onChangeColType }) {
   let headKey = null;
 
   function renderHead(cols) {
     const tr = document.createElement('tr');
     cols.forEach((col, i) => {
       const th = document.createElement('th');
+      const top = document.createElement('div');
+      top.className = 'col-head-top';
       const input = document.createElement('input');
       const del = document.createElement('button');
       const label = () => {
@@ -83,14 +107,59 @@ export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRen
       del.textContent = '×';
       del.addEventListener('click', () => onDeleteCol(i));
       label();
-      th.append(input, del);
+      top.append(input, del);
+
+      const typeRow = document.createElement('div');
+      typeRow.className = 'col-type-row';
+      const select = document.createElement('select');
+      select.className = 'col-type';
+      select.setAttribute('aria-label', t('colTypeLabel', col.name));
+      for (const [val, msgKey] of TYPE_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = t(msgKey);
+        select.appendChild(opt);
+      }
+      select.addEventListener('change', () => onChangeColType?.(col.key, select.value));
+
+      const ambig = document.createElement('span');
+      ambig.className = 'col-ambig';
+      ambig.textContent = '!';
+      ambig.title = t('typeAmbiguousHint');
+      ambig.hidden = true;
+      typeRow.append(select, ambig);
+
+      th.append(top, typeRow);
       tr.append(th);
     });
     $('grid').tHead.replaceChildren(tr);
   }
 
+  function syncHeadTypes(cols, colPlans = [], cleanTypes = true, busy = false) {
+    const ths = $('grid').tHead.querySelectorAll('th');
+    cols.forEach((col, i) => {
+      const th = ths[i];
+      if (!th) return;
+      const select = th.querySelector('.col-type');
+      const ambig = th.querySelector('.col-ambig');
+      const plan = colPlans[i];
+      if (select) {
+        select.setAttribute('aria-label', t('colTypeLabel', col.name));
+        const autoOpt = select.options[0];
+        if (autoOpt) {
+          if (!cleanTypes) autoOpt.textContent = t('typeAuto');
+          else if (plan?.needsChoice) autoOpt.textContent = `${t('typeAuto')} · ${t('typeAmbiguous')}`;
+          else if (plan) autoOpt.textContent = `${t('typeAuto')} (${t(TYPE_NAME_KEYS[plan.effectiveType] || 'typeText')})`;
+        }
+        select.value = plan?.userSpec || 'auto';
+        select.disabled = busy || !cleanTypes;
+      }
+      if (ambig) ambig.hidden = !cleanTypes || !plan?.needsChoice;
+    });
+  }
+
   // Sincroniza tabla de vista previa, contadores, botones y avisos con el estado actual.
-  return function render({ state, running, exporting, hasPro, keyVersionMismatch, crossOriginNotice }) {
+  return function render({ state, running, exporting, hasPro, keyVersionMismatch, crossOriginNotice, colPlans = [] }) {
     const { cols, rows } = state;
     // El encabezado solo se reconstruye si cambian las columnas, para no pisar un renombrado en curso.
     const key = cols.map((c) => c.key).join('\u0002');
@@ -98,6 +167,10 @@ export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRen
       headKey = key;
       renderHead(cols);
     }
+    const busy = running || exporting;
+    const cleanTypes = state.cleanTypes !== false;
+    syncHeadTypes(cols, colPlans, cleanTypes, busy);
+
     $('grid').tBodies[0].replaceChildren(...rows.slice(0, previewRows).map((row) => {
       const tr = document.createElement('tr');
       cols.forEach((_, i) => {
@@ -122,14 +195,15 @@ export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRen
     $('delay').value = state.delay;
     $('delayOut').textContent = `${Number(state.delay).toFixed(1)} s`;
     $('dedupe').checked = state.dedupe;
+    if ($('cleanTypes')) $('cleanTypes').checked = cleanTypes;
     $('nextRow').hidden = state.mode !== 'next';
     $('nextLabel').textContent = state.next ? `${t('nextPicked')}: ${state.next.label || state.next.tag}` : t('nextNone');
     $('runBtn').textContent = t(running ? 'stop' : 'start');
-    const busy = running || exporting;
     for (const id of [
-      'detectBtn', 'cycleBtn', 'pickContainerBtn', 'autoModeBtn', 'pickBtn', 'clearBtn', 'mode', 'dedupe',
+      'detectBtn', 'cycleBtn', 'pickContainerBtn', 'autoModeBtn', 'pickBtn',
+      'clearBtn', 'mode', 'dedupe', 'cleanTypes',
     ]) {
-      $(id).disabled = busy;
+      if ($(id)) $(id).disabled = busy;
     }
     $('autoModeBtn').hidden = !state.group?.manual;
     $('runBtn').disabled = exporting;
