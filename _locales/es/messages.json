@@ -78,6 +78,7 @@
   "confirmLargeTsv": { "message": "Vas a copiar $1 filas al portapapeles (TSV). Esto puede tardar varios segundos o usar mucha memoria. ¿Continuar?" },
   "confirmDedupe": { "message": "¿Quitar ahora las filas duplicadas ya acumuladas? Si cancelas, solo se aplicará a extracciones futuras." },
   "exportProgress": { "message": "Preparando exportación: $1 / $2 filas…" },
+  "exportInfer": { "message": "Analizando tipos: $1 / $2 filas…" },
   "exportWriting": { "message": "Generando archivo Excel…" },
   "exportDone": { "message": "Exportación lista: $1 filas." },
   "clear": { "message": "Limpiar" },

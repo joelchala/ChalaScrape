@@ -20,11 +20,13 @@ const { buildXlsxAsync, buildCsvAsync, buildTsv, buildJson } = await import(
 );
 const { createPanelRenderer } = await import(pathToFileURL(path.join(ROOT, 'sidepanel/ui.js')).href);
 const {
+  EXPORT_INFER_SAMPLE,
   PREVIEW_INFER_SAMPLE,
   convertCellForXlsx,
   inferColumnType,
   parseCellValue,
   resolveColumnPlans,
+  resolveColumnPlansAsync,
   ymdToExcelSerial,
 } = await import(pathToFileURL(path.join(ROOT, 'sidepanel/types.js')).href);
 
@@ -247,17 +249,64 @@ async function benchmark50k() {
     '27/11/2026',
   ]);
 
+  // Mide inferencia asíncrona por lotes (5,000 + barrido barato) y exportación .xlsx con 50k x 4 y 50k x 20.
+  let yieldCount = 0;
+  const countYield = async () => {
+    yieldCount++;
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
   const t0 = performance.now();
   const previewPlans = resolveColumnPlans(cols, rows, {}, true, { maxSample: PREVIEW_INFER_SAMPLE });
   const previewPlansMs = Math.round((performance.now() - t0) * 100) / 100;
 
   const t1 = performance.now();
-  const fullPlans = resolveColumnPlans(cols, rows, {}, true);
-  const fullPlansMs = Math.round((performance.now() - t1) * 100) / 100;
+  const asyncPlans = await resolveColumnPlansAsync(cols, rows, {}, true, {
+    maxSample: EXPORT_INFER_SAMPLE,
+    onProgress() {},
+    yieldFn: countYield,
+  });
+  const inferAsyncMs = Math.round((performance.now() - t1) * 100) / 100;
 
   const t2 = performance.now();
-  const xlsxData = await buildXlsxAsync(XLSX, cols, rows, { colPlans: fullPlans });
+  const xlsxData = await buildXlsxAsync(XLSX, cols, rows, { colPlans: asyncPlans });
   const xlsxExportMs = Math.round((performance.now() - t2) * 100) / 100;
+  const total4Ms = Math.round((inferAsyncMs + xlsxExportMs) * 100) / 100;
+
+  // Verifica desambiguación barata más allá de la muestra (fila 6,000 desambigua "1.234").
+  const ambRows = Array.from({ length: 6500 }, (_, i) => [i === 6000 ? '2.500,50' : '1.234']);
+  let ambYields = 0;
+  const [resolvedAmb] = await resolveColumnPlansAsync(
+    [{ key: 'amt', name: 'Monto' }],
+    ambRows,
+    {},
+    true,
+    { maxSample: EXPORT_INFER_SAMPLE, chunkSize: 2500, yieldFn: async () => { ambYields++; } }
+  );
+  assert.equal(resolvedAmb.effectiveType, 'number');
+  assert.equal(resolvedAmb.effectiveFormat, 'es');
+  assert.equal(resolvedAmb.needsChoice, false);
+  assert.ok(ambYields >= 2, `la inferencia debe ceder el hilo entre lotes (${ambYields})`);
+
+  // Benchmark 50k x 20 columnas.
+  const cols20 = Array.from({ length: 20 }, (_, i) => ({ key: `c${i}`, name: `Col ${i + 1}` }));
+  const rows20 = Array.from({ length: 50_000 }, (_, r) =>
+    cols20.map((_, c) => {
+      const m = c % 4;
+      if (m === 0) return String(10000 + r);
+      if (m === 1) return `RD$ ${(100 + (r % 900)).toFixed(2)}`;
+      if (m === 2) return `${(r % 25) + 0.5}%`;
+      return '27/11/2026';
+    })
+  );
+  const w0 = performance.now();
+  const plans20 = await resolveColumnPlansAsync(cols20, rows20, {}, true, { maxSample: EXPORT_INFER_SAMPLE });
+  const infer20Ms = Math.round((performance.now() - w0) * 100) / 100;
+  const w1 = performance.now();
+  const xlsx20 = await buildXlsxAsync(XLSX, cols20, rows20, { colPlans: plans20 });
+  const export20Ms = Math.round((performance.now() - w1) * 100) / 100;
+  const total20Ms = Math.round((infer20Ms + export20Ms) * 100) / 100;
+  assert.equal(new Uint8Array(xlsx20)[0], 0x50);
 
   // Mide render() sobre 50,000 filas (muestra + caché de planes + vista previa DOM acotada).
   const makeNode = (tag = 'div') => ({
@@ -327,10 +376,15 @@ async function benchmark50k() {
   assert.equal(previewPlans[1].effectiveType, 'currency');
   assert.equal(previewPlans[2].effectiveType, 'percent');
   assert.equal(previewPlans[3].effectiveType, 'date');
+  assert.ok(yieldCount >= 1, `debe ceder el hilo en inferencia 50k (${yieldCount})`);
+  assert.ok(total4Ms < 2000, `50k x 4 (infer + xlsx) debe tardar < 2000 ms (tardó ${total4Ms} ms)`);
   assert.equal(bytes[0], 0x50);
   assert.equal(bytes[1], 0x4B);
   console.log(
-    `BENCHMARK 50k: renderColdMs=${renderColdMs} renderWarmMs=${renderWarmMs} previewPlansMs=${previewPlansMs} fullPlansMs=${fullPlansMs} xlsxExportMs=${xlsxExportMs}`
+    `BENCHMARK 50k x 4: renderColdMs=${renderColdMs} renderWarmMs=${renderWarmMs} previewPlansMs=${previewPlansMs} inferAsyncMs=${inferAsyncMs} xlsxExportMs=${xlsxExportMs} totalMs=${total4Ms} yields=${yieldCount}`
+  );
+  console.log(
+    `BENCHMARK 50k x 20: inferAsyncMs=${infer20Ms} xlsxExportMs=${export20Ms} totalMs=${total20Ms}`
   );
 }
 

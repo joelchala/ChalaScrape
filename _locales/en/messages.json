@@ -78,6 +78,7 @@
   "confirmLargeTsv": { "message": "You are about to copy $1 rows to the clipboard (TSV). This may take several seconds or use significant memory. Continue?" },
   "confirmDedupe": { "message": "Remove duplicate rows already collected? If you cancel, it will only apply to future extractions." },
   "exportProgress": { "message": "Preparing export: $1 / $2 rows…" },
+  "exportInfer": { "message": "Analyzing types: $1 / $2 rows…" },
   "exportWriting": { "message": "Building Excel file…" },
   "exportDone": { "message": "Export complete: $1 rows." },
   "clear": { "message": "Clear" },

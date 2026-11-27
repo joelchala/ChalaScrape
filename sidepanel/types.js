@@ -1,12 +1,13 @@
 /*
  * Archivo: types.js
  * Autor: Joel Chala
- * Versión: 1.1
- * Descripción: Inferencia no destructiva por columna y conversión tipada para exportación Excel (.xlsx).
+ * Versión: 1.2
+ * Descripción: Inferencia no destructiva por columna (síncrona y asíncrona por lotes) y conversión tipada para Excel (.xlsx).
  * Ruta: ChalaScrape/sidepanel/types.js
  */
 
 export const PREVIEW_INFER_SAMPLE = 1000;
+export const EXPORT_INFER_SAMPLE = 5000;
 
 const CURRENCY_TOKENS = [
   'RD$', 'US$', 'MX$', 'CA$', 'AU$', 'NZ$', 'HK$', 'AR$', 'CL$', 'CO$',
@@ -16,6 +17,24 @@ const CURRENCY_TOKENS = [
 const ISO_CODES = new Set(['USD', 'EUR', 'GBP', 'DOP', 'MXN', 'COP', 'ARS', 'CLP', 'PEN', 'BRL', 'CAD', 'JPY', 'CHF']);
 const NUM_FORMATS = ['en', 'es', 'fr'];
 const DATE_FORMATS = ['dmy', 'mdy', 'iso'];
+
+// Regexes precompiladas una sola vez para evitar asignaciones por celda durante exportaciones masivas.
+const CURRENCY_MATCHERS = CURRENCY_TOKENS.map((tok) => {
+  const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const isIso = ISO_CODES.has(tok);
+  return {
+    tok,
+    prefixRe: isIso ? new RegExp(`^${esc}\\s+(.+)$`, 'i') : new RegExp(`^${esc}\\s*(.+)$`),
+    suffixRe: isIso ? new RegExp(`^(.+?)\\s+${esc}$`, 'i') : new RegExp(`^(.+?)\\s*${esc}$`),
+  };
+});
+
+const LEAD_SIGN_RE = /^([+\-\u2212])\s*(.+)$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const SEP_DATE_RE = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})$/;
+const CHEAP_NUM_REVEAL_RE = /(?:\d[.,]\d{1,2}(?:$|\D)|\d[.,]\d{4,}|\d[\s\u00A0\u202F]\d{3}|[.,]\d+[.,])/;
+
+const defaultYield = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Normaliza espacios invisibles/no separables (NBSP, thin space) a espacio ASCII simple.
 const normalizeSpaces = (s) => String(s ?? '').replace(/[\u00A0\u202F\u2009\s]+/g, ' ').trim();
@@ -54,7 +73,7 @@ function isPhoneLike(text) {
   if (/^\+\d[\d\s().-]{6,}$/.test(text) && /[\s().-]/.test(text)) return true;
   if (/^\(\d{2,4}\)\s*\d[\d\s.-]{5,}$/.test(text)) return true;
   if (/^\d{2,4}(?:-\d{2,4}){2,}$/.test(text)) {
-    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const iso = text.match(ISO_DATE_RE);
     if (iso && isValidYmd(Number(iso[1]), Number(iso[2]), Number(iso[3]))) return false;
     return true;
   }
@@ -63,19 +82,26 @@ function isPhoneLike(text) {
 
 // Cuenta dígitos significativos reales y verifica si supera el límite de 15 dígitos de precisión en Excel.
 function hasTooManySignificantDigits(coreNum) {
-  const digits = coreNum.replace(/\D/g, '');
-  const trimmed = digits.replace(/^0+/, '');
-  return trimmed.length > 15;
+  let sig = 0;
+  let started = false;
+  for (let i = 0; i < coreNum.length; i++) {
+    const c = coreNum.charCodeAt(i);
+    if (c < 48 || c > 57) continue;
+    if (c !== 48 || started) {
+      started = true;
+      if (++sig > 15) return true;
+    }
+  }
+  return false;
 }
 
 // Analiza un núcleo numérico sin signo ni símbolo y determina formatos válidos más miles/decimales observados.
 function parseCoreNumberCandidates(rawCore) {
-  const core = rawCore.replace(/\s+/g, ' ').trim();
+  const core = rawCore.includes(' ') ? rawCore.replace(/\s+/g, ' ').trim() : rawCore.trim();
   if (!core || !/\d/.test(core)) return null;
   if (/^0\d+$/.test(core)) return null; // Ceros a la izquierda (p. ej. "00123"): conservar como texto.
   if (hasTooManySignificantDigits(core)) return null;
 
-  // Entero simple sin separadores ni decimales: mismo valor en en, es y fr.
   if (/^\d+$/.test(core)) {
     const val = Number(core);
     if (!Number.isSafeInteger(val)) return null;
@@ -83,8 +109,7 @@ function parseCoreNumberCandidates(rawCore) {
     return { values: { en: val, es: val, fr: val }, meta: { en: m, es: m, fr: m }, ambiguousValue: false };
   }
 
-  // Miles separados por espacios ("1 234,50", "1 234.50", "1 234").
-  const spaceMatch = core.match(/^(\d{1,3}(?: \d{3})+)(?:([.,])(\d+))?$/);
+  const spaceMatch = core.includes(' ') ? core.match(/^(\d{1,3}(?: \d{3})+)(?:([.,])(\d+))?$/) : null;
   if (spaceMatch) {
     const intPart = spaceMatch[1].replace(/ /g, '');
     const sep = spaceMatch[2];
@@ -101,7 +126,6 @@ function parseCoreNumberCandidates(rawCore) {
   const hasDot = core.includes('.');
   const hasComma = core.includes(',');
 
-  // Mezcla explícita de miles y decimal ("1.234,50" -> es, "1,234.50" -> en).
   if (hasDot && hasComma) {
     const lastDot = core.lastIndexOf('.');
     const lastComma = core.lastIndexOf(',');
@@ -122,19 +146,19 @@ function parseCoreNumberCandidates(rawCore) {
     return null;
   }
 
-  // Múltiples puntos o múltiples comas: solo válido como separador de miles en bloques exactos de 3 dígitos.
   if (hasDot) {
-    const parts = core.split('.');
-    if (parts.length > 2) {
-      if (!/^\d{1,3}(?:\.\d{3}){2,}$/.test(core)) return null; // Descarta IPs o versiones tipo "1.2.3".
+    const firstDot = core.indexOf('.');
+    const secondDot = core.indexOf('.', firstDot + 1);
+    if (secondDot >= 0) {
+      if (!/^\d{1,3}(?:\.\d{3}){2,}$/.test(core)) return null;
       const val = Number(core.replace(/\./g, ''));
       return Number.isFinite(val)
         ? { values: { es: val }, meta: { es: { hasThousands: true, decimals: 0 } }, ambiguousValue: false }
         : null;
     }
-    const [a, b] = parts;
-    if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return null;
-    if (/^0\d+/.test(a)) return null;
+    const a = core.slice(0, firstDot);
+    const b = core.slice(firstDot + 1);
+    if (!/^\d+$/.test(a) || !/^\d+$/.test(b) || /^0\d+/.test(a)) return null;
     const decVal = Number(`${a}.${b}`);
     const decMeta = { hasThousands: false, decimals: b.length };
     if (a !== '0' && a.length <= 3 && b.length === 3) {
@@ -150,17 +174,18 @@ function parseCoreNumberCandidates(rawCore) {
   }
 
   if (hasComma) {
-    const parts = core.split(',');
-    if (parts.length > 2) {
+    const firstComma = core.indexOf(',');
+    const secondComma = core.indexOf(',', firstComma + 1);
+    if (secondComma >= 0) {
       if (!/^\d{1,3}(?:,\d{3}){2,}$/.test(core)) return null;
       const val = Number(core.replace(/,/g, ''));
       return Number.isFinite(val)
         ? { values: { en: val }, meta: { en: { hasThousands: true, decimals: 0 } }, ambiguousValue: false }
         : null;
     }
-    const [a, b] = parts;
-    if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return null;
-    if (/^0\d+/.test(a)) return null;
+    const a = core.slice(0, firstComma);
+    const b = core.slice(firstComma + 1);
+    if (!/^\d+$/.test(a) || !/^\d+$/.test(b) || /^0\d+/.test(a)) return null;
     const decVal = Number(`${a}.${b}`);
     const decMeta = { hasThousands: false, decimals: b.length };
     if (a !== '0' && a.length <= 3 && b.length === 3) {
@@ -178,6 +203,23 @@ function parseCoreNumberCandidates(rawCore) {
   return null;
 }
 
+// Extrae token y posición de moneda usando matchers precompilados, con atajo si extremos son dígitos.
+function stripCurrency(text) {
+  const firstCode = text.charCodeAt(0);
+  const lastCode = text.charCodeAt(text.length - 1);
+  if (firstCode >= 48 && firstCode <= 57 && ((lastCode >= 48 && lastCode <= 57) || lastCode === 37)) {
+    return { text, symbol: '', symbolPosition: 'prefix' };
+  }
+  for (let i = 0; i < CURRENCY_MATCHERS.length; i++) {
+    const { tok, prefixRe, suffixRe } = CURRENCY_MATCHERS[i];
+    const pm = text.match(prefixRe);
+    if (pm) return { text: pm[1].trim(), symbol: tok, symbolPosition: 'prefix' };
+    const sm = text.match(suffixRe);
+    if (sm) return { text: sm[1].trim(), symbol: tok, symbolPosition: 'suffix' };
+  }
+  return { text, symbol: '', symbolPosition: 'prefix' };
+}
+
 // Desempaqueta signo, contable "(...)", porcentaje "%" y símbolo de moneda alrededor del núcleo numérico.
 function extractNumericEnvelope(rawText) {
   let text = normalizeSpaces(rawText);
@@ -193,10 +235,7 @@ function extractNumericEnvelope(rawText) {
     text = inner;
   }
 
-  let symbol = '';
-  let symbolPosition = 'prefix';
-
-  const leadSignMatch = text.match(/^([+\-\u2212])\s*(.+)$/);
+  const leadSignMatch = text.match(LEAD_SIGN_RE);
   if (leadSignMatch) {
     if (hasExplicitSign) return null;
     hasExplicitSign = true;
@@ -204,31 +243,10 @@ function extractNumericEnvelope(rawText) {
     text = leadSignMatch[2].trim();
   }
 
-  for (const tok of CURRENCY_TOKENS) {
-    const isIso = ISO_CODES.has(tok);
-    const prefixRe = isIso
-      ? new RegExp(`^${tok}\\s+(.+)$`, 'i')
-      : new RegExp(`^${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(.+)$`);
-    const pm = text.match(prefixRe);
-    if (pm) {
-      symbol = tok;
-      symbolPosition = 'prefix';
-      text = pm[1].trim();
-      break;
-    }
-    const suffixRe = isIso
-      ? new RegExp(`^(.+?)\\s+${tok}$`, 'i')
-      : new RegExp(`^(.+?)\\s*${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
-    const sm = text.match(suffixRe);
-    if (sm) {
-      symbol = tok;
-      symbolPosition = 'suffix';
-      text = sm[1].trim();
-      break;
-    }
-  }
+  const cur = stripCurrency(text);
+  text = cur.text;
+  const { symbol, symbolPosition } = cur;
 
-  // Soporta formato "$ (1,234.50)" o "RD$ -50.00" donde el símbolo antecede al signo o paréntesis.
   if (text.startsWith('(') && text.endsWith(')')) {
     if (hasExplicitSign) return null;
     const inner = text.slice(1, -1).trim();
@@ -237,7 +255,7 @@ function extractNumericEnvelope(rawText) {
     hasExplicitSign = true;
     text = inner;
   }
-  const innerSignMatch = text.match(/^([+\-\u2212])\s*(.+)$/);
+  const innerSignMatch = text.match(LEAD_SIGN_RE);
   if (innerSignMatch) {
     if (hasExplicitSign) return null;
     if (innerSignMatch[1] !== '+') sign *= -1;
@@ -275,7 +293,7 @@ function parseDateCandidates(rawText) {
   const text = normalizeSpaces(rawText);
   if (!text) return null;
 
-  const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const isoMatch = text.match(ISO_DATE_RE);
   if (isoMatch) {
     const [, y, m, d] = isoMatch.map(Number);
     if (!isValidYmd(y, m, d)) return null;
@@ -283,7 +301,7 @@ function parseDateCandidates(rawText) {
     return { formats: { iso: serial, dmy: serial, mdy: serial }, strictFormat: 'iso', ambiguousOrder: false };
   }
 
-  const sepMatch = text.match(/^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})$/);
+  const sepMatch = text.match(SEP_DATE_RE);
   if (!sepMatch) return null;
   const a = Number(sepMatch[1]);
   const b = Number(sepMatch[3]);
@@ -301,7 +319,7 @@ function parseDateCandidates(rawText) {
   return { formats, strictFormat, ambiguousOrder };
 }
 
-// Recolecta hasta `maxSample` valores no vacíos normalizados sin asignar arreglos gigantes si hay miles de filas.
+// Recolecta hasta `maxSample` valores no vacíos normalizados sin copiar arreglos grandes.
 function sampleNonEmpty(values, maxSample = Infinity) {
   const out = [];
   for (let i = 0; i < values.length; i++) {
@@ -317,8 +335,8 @@ function sampleNonEmpty(values, maxSample = Infinity) {
 function summarizeFormatStats(envs, fmt) {
   let useThousands = false;
   let maxDecimals = 0;
-  for (const m of envs) {
-    const info = m.meta?.[fmt];
+  for (let i = 0; i < envs.length; i++) {
+    const info = envs[i].meta?.[fmt];
     if (!info) continue;
     if (info.hasThousands) useThousands = true;
     if (info.decimals > maxDecimals) maxDecimals = info.decimals;
@@ -326,9 +344,8 @@ function summarizeFormatStats(envs, fmt) {
   return { useThousands, decimals: Math.min(6, maxDecimals) };
 }
 
-// Infiere el tipo de una columna analizando valores no vacíos (o muestra acotada para vista previa).
-export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
-  const nonEmpty = sampleNonEmpty(values, maxSample);
+// Infiere el tipo de una columna a partir de los valores normalizados ya recolectados.
+function inferFromNormalized(nonEmpty) {
   if (!nonEmpty.length) {
     return {
       type: 'text',
@@ -344,8 +361,11 @@ export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
 
   const threshold = nonEmpty.length * 0.8;
 
-  // 1. Intenta fechas primero (las fechas con "/" o "-" no deben confundirse con números).
-  const dateMatches = nonEmpty.map((v) => parseDateCandidates(v)).filter(Boolean);
+  const dateMatches = [];
+  for (let i = 0; i < nonEmpty.length; i++) {
+    const m = parseDateCandidates(nonEmpty[i]);
+    if (m) dateMatches.push(m);
+  }
   if (dateMatches.length >= threshold) {
     const validFormats = DATE_FORMATS.filter((fmt) => dateMatches.every((m) => fmt in m.formats));
     if (validFormats.length === 0) {
@@ -360,8 +380,7 @@ export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
         ratio: dateMatches.length / nonEmpty.length,
       };
     }
-    const onlyIso = dateMatches.every((m) => m.strictFormat === 'iso');
-    if (onlyIso) {
+    if (dateMatches.every((m) => m.strictFormat === 'iso')) {
       return {
         type: 'date',
         format: 'iso',
@@ -399,8 +418,11 @@ export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
     };
   }
 
-  // 2. Agrupa candidatos numéricos por familia: percent, currency o number.
-  const numMatches = nonEmpty.map((v) => extractNumericEnvelope(v)).filter(Boolean);
+  const numMatches = [];
+  for (let i = 0; i < nonEmpty.length; i++) {
+    const m = extractNumericEnvelope(nonEmpty[i]);
+    if (m) numMatches.push(m);
+  }
   if (numMatches.length < threshold) {
     return {
       type: 'text',
@@ -414,9 +436,15 @@ export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
     };
   }
 
-  const pctCount = numMatches.filter((m) => m.family === 'percent').length;
-  const curMatches = numMatches.filter((m) => m.family === 'currency');
-  const plainCount = numMatches.filter((m) => m.family === 'number').length;
+  let pctCount = 0;
+  const curMatches = [];
+  let plainCount = 0;
+  for (let i = 0; i < numMatches.length; i++) {
+    const m = numMatches[i];
+    if (m.family === 'percent') pctCount++;
+    else if (m.family === 'currency') curMatches.push(m);
+    else plainCount++;
+  }
 
   let chosenFamily = null;
   let scoped = [];
@@ -494,6 +522,11 @@ export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
   };
 }
 
+// Infiere el tipo de una columna analizando valores no vacíos (o muestra acotada para vista previa).
+export function inferColumnType(values = [], { maxSample = Infinity } = {}) {
+  return inferFromNormalized(sampleNonEmpty(values, maxSample));
+}
+
 // Convierte una celda individual usando un tipo y formato explícitos, devolviendo null si no es convertible.
 export function parseCellValue(raw, type, format) {
   const text = normalizeSpaces(raw);
@@ -541,66 +574,355 @@ function computeExplicitFormatStats(values, type, format) {
   return { useThousands, decimals: Math.min(6, maxDecimals) };
 }
 
-// Calcula el plan efectivo de inferencia/conversión para todas las columnas de la tabla actual.
+// Construye el objeto plan final para una columna dado su resultado inferido y preferencia de usuario.
+function buildPlanObject(col, sampleValues, inferred, colTypes, cleanTypes) {
+  const userSpec = typeof colTypes?.[col.key] === 'string' ? colTypes[col.key] : 'auto';
+  if (!cleanTypes || userSpec === 'text') {
+    return {
+      key: col.key,
+      userSpec,
+      inferred,
+      effectiveType: 'text',
+      effectiveFormat: null,
+      needsChoice: false,
+      currencySymbol: inferred.currencySymbol,
+      symbolPosition: inferred.symbolPosition,
+      useThousands: false,
+      decimals: 0,
+    };
+  }
+
+  if (userSpec !== 'auto') {
+    const [explicitType, explicitFormat = null] = userSpec.split(':');
+    const stats = computeExplicitFormatStats(sampleValues, explicitType, explicitFormat);
+    return {
+      key: col.key,
+      userSpec,
+      inferred,
+      effectiveType: explicitType || 'text',
+      effectiveFormat: explicitFormat,
+      needsChoice: false,
+      currencySymbol: inferred.currencySymbol || '$',
+      symbolPosition: inferred.symbolPosition,
+      useThousands: stats.useThousands,
+      decimals: stats.decimals,
+    };
+  }
+
+  const active = inferred.type !== 'text' && !inferred.ambiguous && Boolean(inferred.format);
+  return {
+    key: col.key,
+    userSpec: 'auto',
+    inferred,
+    effectiveType: active ? inferred.type : 'text',
+    effectiveFormat: active ? inferred.format : null,
+    needsChoice: inferred.ambiguous,
+    currencySymbol: inferred.currencySymbol,
+    symbolPosition: inferred.symbolPosition,
+    useThousands: inferred.useThousands,
+    decimals: inferred.decimals,
+  };
+}
+
+// Calcula el plan efectivo de inferencia/conversión de forma síncrona (vista previa muestreada o test directo).
 export function resolveColumnPlans(cols = [], rows = [], colTypes = {}, cleanTypes = true, { maxSample = Infinity } = {}) {
   return cols.map((col, idx) => {
     const colSample = [];
     for (let r = 0; r < rows.length; r++) {
-      const val = rows[r][idx];
-      if (val !== undefined && val !== null && String(val).trim() !== '') {
-        colSample.push(val);
+      const norm = normalizeSpaces(rows[r][idx]);
+      if (norm) {
+        colSample.push(norm);
         if (colSample.length >= maxSample) break;
       }
     }
-    const inferred = inferColumnType(colSample, { maxSample });
-    const userSpec = typeof colTypes?.[col.key] === 'string' ? colTypes[col.key] : 'auto';
-
-    if (!cleanTypes || userSpec === 'text') {
-      return {
-        key: col.key,
-        userSpec,
-        inferred,
-        effectiveType: 'text',
-        effectiveFormat: null,
-        needsChoice: false,
-        currencySymbol: inferred.currencySymbol,
-        symbolPosition: inferred.symbolPosition,
-        useThousands: false,
-        decimals: 0,
-      };
-    }
-
-    if (userSpec !== 'auto') {
-      const [explicitType, explicitFormat = null] = userSpec.split(':');
-      const stats = computeExplicitFormatStats(colSample, explicitType, explicitFormat);
-      return {
-        key: col.key,
-        userSpec,
-        inferred,
-        effectiveType: explicitType || 'text',
-        effectiveFormat: explicitFormat,
-        needsChoice: false,
-        currencySymbol: inferred.currencySymbol || '$',
-        symbolPosition: inferred.symbolPosition,
-        useThousands: stats.useThousands,
-        decimals: stats.decimals,
-      };
-    }
-
-    const active = inferred.type !== 'text' && !inferred.ambiguous && Boolean(inferred.format);
-    return {
-      key: col.key,
-      userSpec: 'auto',
-      inferred,
-      effectiveType: active ? inferred.type : 'text',
-      effectiveFormat: active ? inferred.format : null,
-      needsChoice: inferred.ambiguous,
-      currencySymbol: inferred.currencySymbol,
-      symbolPosition: inferred.symbolPosition,
-      useThousands: inferred.useThousands,
-      decimals: inferred.decimals,
-    };
+    const inferred = inferFromNormalized(colSample);
+    return buildPlanObject(col, colSample, inferred, colTypes, cleanTypes);
   });
+}
+
+// Verifica mediante regex barata si alguna fila más allá de la muestra revela un formato numérico o fecha único.
+function inspectDisambiguatingCell(rawText, plan) {
+  const text = normalizeSpaces(rawText);
+  if (!text) return null;
+  if (plan.inferred.type === 'date') {
+    const m = text.match(SEP_DATE_RE);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = Number(m[3]);
+    const y = Number(m[4]);
+    const dmy = isValidYmd(y, b, a);
+    const mdy = isValidYmd(y, a, b);
+    if (dmy && !mdy) return 'dmy';
+    if (mdy && !dmy) return 'mdy';
+    return null;
+  }
+  if (!CHEAP_NUM_REVEAL_RE.test(text)) return null;
+  const env = extractNumericEnvelope(text);
+  if (!env || env.family !== plan.inferred.type) return null;
+  const fmts = Object.keys(env.values);
+  return fmts.length === 1 ? { fmt: fmts[0], info: env.meta[fmts[0]] } : null;
+}
+
+// Calcula los planes de columna asíncronamente por lotes con muestra de 5,000 filas, barrido barato y yieldToUi.
+export async function resolveColumnPlansAsync(
+  cols = [],
+  rows = [],
+  colTypes = {},
+  cleanTypes = true,
+  {
+    maxSample = EXPORT_INFER_SAMPLE,
+    chunkSize = 5000,
+    onProgress,
+    yieldFn = defaultYield,
+  } = {}
+) {
+  if (!cleanTypes) {
+    return cols.map((col) => buildPlanObject(col, [], inferFromNormalized([]), colTypes, false));
+  }
+
+  const samples = cols.map(() => []);
+  const sampleIndices = cols.map(() => []);
+  let remainingCols = cols.length;
+  let lastScannedRow = 0;
+
+  for (let offset = 0; offset < rows.length && remainingCols > 0; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, rows.length);
+    for (let r = offset; r < end; r++) {
+      const row = rows[r];
+      for (let c = 0; c < cols.length; c++) {
+        if (samples[c].length >= maxSample) continue;
+        const norm = normalizeSpaces(row[c]);
+        if (!norm) continue;
+        samples[c].push(norm);
+        sampleIndices[c].push(r);
+        if (samples[c].length === maxSample) remainingCols--;
+      }
+    }
+    lastScannedRow = end;
+    onProgress?.(end, rows.length, 'infer');
+    if (rows.length > chunkSize) await yieldFn();
+  }
+
+  const plans = cols.map((col, c) => buildPlanObject(col, samples[c], inferFromNormalized(samples[c]), colTypes, true));
+
+  // Si tras las 5,000 filas alguna columna sigue ambigua en modo 'auto', barre el resto con detección barata.
+  const ambigCols = [];
+  for (let c = 0; c < plans.length; c++) {
+    if (plans[c].userSpec === 'auto' && plans[c].needsChoice) ambigCols.push(c);
+  }
+  if (ambigCols.length > 0 && lastScannedRow < rows.length) {
+    const hints = new Map(ambigCols.map((c) => [c, new Set()]));
+    const extraStats = new Map(ambigCols.map((c) => [c, { useThousands: false, decimals: 0 }]));
+
+    for (let offset = lastScannedRow; offset < rows.length && hints.size > 0; offset += chunkSize) {
+      const end = Math.min(offset + chunkSize, rows.length);
+      for (let r = offset; r < end; r++) {
+        const row = rows[r];
+        for (const c of [...hints.keys()]) {
+          const hit = inspectDisambiguatingCell(row[c], plans[c]);
+          if (!hit) continue;
+          const set = hints.get(c);
+          if (typeof hit === 'string') {
+            set.add(hit);
+          } else {
+            set.add(hit.fmt);
+            const st = extraStats.get(c);
+            if (hit.info?.hasThousands) st.useThousands = true;
+            if (hit.info?.decimals > st.decimals) st.decimals = Math.min(6, hit.info.decimals);
+          }
+          if (set.size > 1) hints.delete(c); // Formatos en conflicto real -> se queda ambigua como texto.
+        }
+      }
+      onProgress?.(end, rows.length, 'infer');
+      await yieldFn();
+    }
+
+    for (const [c, set] of hints) {
+      if (set.size !== 1) continue;
+      const [fmt] = [...set];
+      const p = plans[c];
+      // Comprueba que las filas de la muestra también sean válidas bajo el formato revelado.
+      const okSample = samples[c].every((v) => parseCellValue(v, p.inferred.type, fmt) !== null);
+      if (!okSample) continue;
+      const st = extraStats.get(c);
+      const sampleStats = computeExplicitFormatStats(samples[c], p.inferred.type, fmt);
+      p.inferred = {
+        ...p.inferred,
+        format: fmt,
+        ambiguous: false,
+        useThousands: sampleStats.useThousands || st.useThousands,
+        decimals: Math.max(sampleStats.decimals, st.decimals),
+      };
+      p.effectiveType = p.inferred.type;
+      p.effectiveFormat = fmt;
+      p.needsChoice = false;
+      p.useThousands = p.inferred.useThousands;
+      p.decimals = p.inferred.decimals;
+    }
+  }
+
+  // Precarga en caché las celdas de la muestra ya evaluadas para evitar doble análisis al construir la hoja.
+  for (let c = 0; c < plans.length; c++) {
+    const plan = plans[c];
+    if (plan.effectiveType === 'text') continue;
+    const convert = createColumnConverter(plan);
+    const cache = new Map();
+    const idxs = sampleIndices[c];
+    for (let i = 0; i < idxs.length; i++) {
+      cache.set(idxs[i], convert(samples[c][i], -1));
+    }
+    plan._sampleCache = cache;
+  }
+
+  return plans;
+}
+
+// Convierte rápidamente una celda numérica/porcentaje/moneda dada la especificación fija de columna.
+function parseFastNumericByFormat(str, type, fmt, allowLeadingCurrency) {
+  let s = str.trim();
+  if (!s) return null;
+
+  let sign = 1;
+  let hasExplicitSign = false;
+  if (s.charCodeAt(0) === 40 && s.charCodeAt(s.length - 1) === 41) {
+    s = s.slice(1, -1).trim();
+    if (!s || s.includes('(') || s.includes(')')) return null;
+    sign = -1;
+    hasExplicitSign = true;
+  }
+
+  const c0 = s.charCodeAt(0);
+  if (c0 === 45 || c0 === 43 || c0 === 8722) {
+    if (hasExplicitSign) return null;
+    hasExplicitSign = true;
+    if (c0 !== 43) sign *= -1;
+    s = s.slice(1).trim();
+  }
+
+  let symbol = '';
+  let symbolPosition = 'prefix';
+  if (allowLeadingCurrency) {
+    const cur = stripCurrency(s);
+    s = cur.text;
+    symbol = cur.symbol;
+    symbolPosition = cur.symbolPosition;
+    if (s.charCodeAt(0) === 40 && s.charCodeAt(s.length - 1) === 41) {
+      if (hasExplicitSign) return null;
+      s = s.slice(1, -1).trim();
+      if (!s || s.includes('(') || s.includes(')')) return null;
+      sign = -1;
+      hasExplicitSign = true;
+    }
+    const cs = s.charCodeAt(0);
+    if (cs === 45 || cs === 43 || cs === 8722) {
+      if (hasExplicitSign) return null;
+      if (cs !== 43) sign *= -1;
+      s = s.slice(1).trim();
+    }
+  }
+
+  if (type === 'percent') {
+    if (!s.endsWith('%')) return null;
+    s = s.slice(0, -1).trim();
+  } else if (s.endsWith('%')) {
+    return null;
+  }
+
+  if (!s || s.includes('-')) return null;
+  // Atajo rápido para enteros/decimales simples en formato 'en' sin separadores complejos (caso más frecuente).
+  if (fmt === 'en' && /^\d+(?:\.\d+)?$/.test(s) && !/^0\d/.test(s) && !hasTooManySignificantDigits(s)) {
+    const val = Number(s) * sign;
+    return Number.isFinite(val)
+      ? { value: type === 'percent' ? Number((val / 100).toPrecision(12)) : val, symbol, symbolPosition }
+      : null;
+  }
+
+  if (isPhoneLike(str.trim())) return null;
+  const normalized = s.replace(/[\u00A0\u202F\u2009\s]+/g, ' ').trim();
+  const core = parseCoreNumberCandidates(normalized);
+  if (!core || !(fmt in core.values)) return null;
+  const val = core.values[fmt] * sign;
+  return {
+    value: type === 'percent' ? Number((val / 100).toPrecision(12)) : val,
+    symbol,
+    symbolPosition,
+  };
+}
+
+// Crea un conversor especializado por columna reutilizando su formato `z` y caché de muestra.
+export function createColumnConverter(plan, cellMax = 32767) {
+  if (!plan || plan.effectiveType === 'text') {
+    return (rawValue) => {
+      const s = String(rawValue ?? '');
+      return s.trim() ? s.slice(0, cellMax) : '';
+    };
+  }
+
+  const type = plan.effectiveType;
+  const fmt = plan.effectiveFormat || (type === 'date' ? 'dmy' : 'en');
+  const cache = plan._sampleCache;
+
+  if (type === 'date') {
+    const z = fmt === 'dmy' ? 'dd/mm/yyyy' : fmt === 'mdy' ? 'mm/dd/yyyy' : 'yyyy-mm-dd';
+    return (rawValue, rowIdx) => {
+      if (cache && rowIdx >= 0 && cache.has(rowIdx)) return cache.get(rowIdx);
+      const str = String(rawValue ?? '').trim();
+      if (!str) return '';
+      const iso = str.match(ISO_DATE_RE);
+      if (iso) {
+        const [, y, m, d] = iso.map(Number);
+        if (isValidYmd(y, m, d)) return { t: 'n', v: ymdToExcelSerial(y, m, d), z };
+        return str.slice(0, cellMax);
+      }
+      if (fmt === 'iso') return str.slice(0, cellMax);
+      const sep = str.match(SEP_DATE_RE);
+      if (!sep) return str.slice(0, cellMax);
+      const a = Number(sep[1]);
+      const b = Number(sep[3]);
+      const y = Number(sep[4]);
+      const m = fmt === 'dmy' ? b : a;
+      const d = fmt === 'dmy' ? a : b;
+      return isValidYmd(y, m, d) ? { t: 'n', v: ymdToExcelSerial(y, m, d), z } : str.slice(0, cellMax);
+    };
+  }
+
+  if (type === 'percent') {
+    return (rawValue, rowIdx) => {
+      if (cache && rowIdx >= 0 && cache.has(rowIdx)) return cache.get(rowIdx);
+      const str = String(rawValue ?? '');
+      if (!str.trim()) return '';
+      const parsed = parseFastNumericByFormat(str, 'percent', fmt, false);
+      return parsed ? { t: 'n', v: parsed.value, z: '0.00%' } : str.slice(0, cellMax);
+    };
+  }
+
+  const useThousands = plan.useThousands ?? false;
+  const decimals = plan.decimals ?? (type === 'currency' ? 2 : 0);
+  if (type === 'currency') {
+    const defaultSym = plan.currencySymbol || '$';
+    const defaultPos = plan.symbolPosition || 'prefix';
+    const defaultZ = buildCurrencyFormat(defaultSym, defaultPos, useThousands, decimals);
+    return (rawValue, rowIdx) => {
+      if (cache && rowIdx >= 0 && cache.has(rowIdx)) return cache.get(rowIdx);
+      const str = String(rawValue ?? '');
+      if (!str.trim()) return '';
+      const parsed = parseFastNumericByFormat(str, 'currency', fmt, true);
+      if (!parsed) return str.slice(0, cellMax);
+      const z = !parsed.symbol || (parsed.symbol === defaultSym && parsed.symbolPosition === defaultPos)
+        ? defaultZ
+        : buildCurrencyFormat(parsed.symbol, parsed.symbolPosition, useThousands, decimals);
+      return { t: 'n', v: parsed.value, z };
+    };
+  }
+
+  const fixedZ = buildNumberFormat(useThousands, decimals);
+  return (rawValue, rowIdx) => {
+    if (cache && rowIdx >= 0 && cache.has(rowIdx)) return cache.get(rowIdx);
+    const str = String(rawValue ?? '');
+    if (!str.trim()) return '';
+    const parsed = parseFastNumericByFormat(str, 'number', fmt, false);
+    return parsed ? { t: 'n', v: parsed.value, z: fixedZ } : str.slice(0, cellMax);
+  };
 }
 
 // Convierte una celda al objeto SheetJS { t: 'n', v, z } respetando miles/decimales de columna o devuelve texto.
