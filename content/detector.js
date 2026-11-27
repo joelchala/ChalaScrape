@@ -117,6 +117,7 @@
       const items = itemsOf(container, group.key);
       if (items.length) return { container, key: group.key, items };
     }
+    if (group.strict) return null;
     const all = findCandidates();
     return all.find((c) => c.key === group.key) || all[0] || null;
   }

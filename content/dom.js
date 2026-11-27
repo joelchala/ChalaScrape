@@ -149,7 +149,12 @@
     let cur = root;
     for (let i = 0; i < segments.length; i++) {
       if (!cur?.querySelector) return null;
-      const el = cur.querySelector(segments[i]);
+      let el = null;
+      try {
+        el = cur.querySelector(segments[i]);
+      } catch {
+        return null;
+      }
       if (!el) return null;
       if (i === segments.length - 1) return el;
       cur = el.shadowRoot;

@@ -12,9 +12,35 @@ import {
 import { initLicense, isPro, openLicense } from './license.js';
 import { createMerger, formatDupSuffix } from './merge.js';
 import { checkKeyVersionCompatibility, resolveGroupFrameId, runPagination } from './paginate.js';
-import { KEY_VERSION, clearDataset, loadAndMigrate, saveDataset, saveSettings } from './storage.js';
+import {
+  KEY_VERSION,
+  areColumnKeysCompatible,
+  clearDataset,
+  loadAndMigrate,
+  saveDataset,
+  saveSettings,
+} from './storage.js';
+import {
+  buildTemplateFromState,
+  findBestTemplate,
+  findSensitiveTemplatePatterns,
+  loadTemplates,
+  mergeImportedTemplates,
+  parseTemplatesImportJson,
+  saveTemplates,
+  serializeTemplatesBundle,
+  suggestUrlPattern,
+} from './templates.js';
 import { PREVIEW_INFER_SAMPLE, resolveColumnPlans } from './types.js';
-import { $, askConfirm, createPanelRenderer, setDetectMs, setStatus as status } from './ui.js';
+import {
+  $,
+  askConfirm,
+  createPanelRenderer,
+  renderTemplateBanner,
+  renderTemplatesList,
+  setDetectMs,
+  setStatus as status,
+} from './ui.js';
 
 const FREE_ROWS = 50;     // tope de filas por archivo en el plan Free
 const PREVIEW_ROWS = 100; // filas que se pintan en la vista previa
@@ -48,6 +74,9 @@ let crossOriginNotice = false;
 let planRev = 0;
 let cachedPlansKey = '';
 let cachedPlans = [];
+let templates = [];
+let matchedTemplate = null;
+let dismissedTemplateName = null;
 
 const merger = createMerger({ getState: () => state, t });
 
@@ -256,6 +285,7 @@ async function detect(type, onTab) {
   }
   render();
   saveDatasetState();
+  if (type === 'detect') await refreshMatchedTemplate();
 }
 
 // Activa la selección manual de contenedor en todos los frames accesibles de la pestaña.
@@ -281,7 +311,179 @@ async function clearAll() {
   status('');
   render();
   saveQueue = saveQueue.then(() => clearDataset()).catch(handleStorageError);
-  toAllFrames({ type: 'clear' }).catch(() => {});
+  await toAllFrames({ type: 'clear' }).catch(() => {});
+  renderTemplateBanner(null, t);
+  dismissedTemplateName = null;
+}
+
+// ---------- Plantillas por sitio ----------
+
+// Sincroniza la lista visual de plantillas guardadas usando siempre textContent.
+function renderTemplates() {
+  renderTemplatesList(templates, {
+    t,
+    onApply: (idx) => { if (templates[idx]) applyTemplate(templates[idx]); },
+    onDelete: async (idx) => {
+      const target = templates[idx];
+      if (!target) return;
+      templates.splice(idx, 1);
+      await saveTemplates(templates).catch(handleStorageError);
+      renderTemplates();
+      await refreshMatchedTemplate();
+      status(t('tplDeleted', target.name));
+    },
+  });
+}
+
+// Obtiene la URL de la pestaña actual (sin permisos nuevos) y muestra el aviso si hay plantilla coincidente.
+async function refreshMatchedTemplate() {
+  let tabUrl = '';
+  try {
+    const id = tabId ?? await activeTab();
+    const tab = id != null ? await chrome.tabs?.get?.(id) : null;
+    tabUrl = tab?.url || '';
+  } catch {
+    tabUrl = '';
+  }
+  matchedTemplate = findBestTemplate(templates, tabUrl);
+  const visibleTpl = matchedTemplate && matchedTemplate.name !== dismissedTemplateName ? matchedTemplate : null;
+  renderTemplateBanner(visibleTpl, t);
+}
+
+// Abre el diálogo para guardar la configuración actual como plantilla reutilizable.
+async function openSaveTemplateDialog() {
+  if (!state.group?.sel || !state.group?.key) return status(t('tplNoGroup'));
+  let tabUrl = '';
+  try {
+    const id = tabId ?? await activeTab();
+    const tab = id != null ? await chrome.tabs?.get?.(id) : null;
+    tabUrl = tab?.url || '';
+  } catch {
+    tabUrl = '';
+  }
+  let defaultName = 'Plantilla';
+  try {
+    if (tabUrl) defaultName = new URL(tabUrl).hostname || defaultName;
+  } catch { /* usa nombre por defecto */ }
+
+  $('tplName').value = defaultName;
+  $('tplPattern').value = suggestUrlPattern(tabUrl) || 'https://*';
+  $('tplDlg').showModal();
+}
+
+// Aplica una plantilla guardada previa verificación de contenedor y compatibilidad de claves.
+async function applyTemplate(tpl) {
+  if (!tpl || !(await okToDiscard())) return;
+  try {
+    tabId ??= await activeTab();
+    const frameId = await resolveGroupFrameId({ ...tpl.group }, toAllFrames);
+    const res = await toTab(
+      { type: 'selectGroup', group: { sel: tpl.group.sel, key: tpl.group.key, strict: true } },
+      frameId
+    ).catch(() => null);
+    const savedCols = [...new Set([
+      ...Object.keys(tpl.renamedCols || {}),
+      ...Object.keys(tpl.colTypes || {}),
+      ...(tpl.hiddenCols || []),
+    ])].map((key) => ({ key }));
+
+    const compatible = Boolean(
+      res?.group &&
+      res?.rows?.length > 0 &&
+      (!savedCols.length || areColumnKeysCompatible(savedCols, res.cols))
+    );
+    if (!compatible) {
+      renderTemplateBanner(null, t);
+      state.acc = false;
+      await detect('detect', tabId);
+      status(t('tplFallbackWarn', tpl.name));
+      return;
+    }
+
+    applyMerge({ cols: res.cols, rows: res.rows }, true);
+    const hiddenSet = new Set(tpl.hiddenCols || []);
+    if (hiddenSet.size) {
+      state.hidden = [...hiddenSet];
+      for (let i = state.cols.length - 1; i >= 0; i--) {
+        if (hiddenSet.has(state.cols[i].key)) {
+          state.cols.splice(i, 1);
+          state.rows.forEach((r) => r.splice(i, 1));
+        }
+      }
+      merger.syncFromRestored();
+    }
+    for (const col of state.cols) {
+      if (tpl.renamedCols?.[col.key]) col.name = tpl.renamedCols[col.key];
+    }
+    state.colTypes = { ...(tpl.colTypes || {}) };
+    state.group = {
+      sel: res.group.sel,
+      key: res.group.key,
+      frameId,
+      frameSel: tpl.group.frameSel || '',
+      frameUrl: tpl.group.frameUrl || '',
+      manual: Boolean(tpl.group.manual),
+    };
+    state.next = tpl.next ? { ...tpl.next } : null;
+    state.mode = tpl.mode;
+    state.delay = tpl.delay;
+    state.dedupe = tpl.dedupe;
+    state.cleanTypes = tpl.cleanTypes;
+    state.keyVersion = tpl.keyVersion ?? KEY_VERSION;
+    if (state.dedupe) merger.dedupeExistingRows();
+    keyVersionMismatch = false;
+    planRev++;
+    renderTemplateBanner(null, t);
+    status(t('tplApplied', tpl.name, state.rows.length));
+    render();
+    saveDatasetState();
+    saveSettingsState();
+  } catch (e) {
+    noAccess(e);
+  }
+}
+
+// Exporta todas las plantillas guardadas a un archivo JSON validado (advierte si hay parámetros sensibles).
+async function exportTemplatesFile() {
+  const sensitive = findSensitiveTemplatePatterns(templates);
+  if (sensitive.length > 0) {
+    const names = sensitive.map((s) => s.name).join(', ');
+    const params = [...new Set(sensitive.flatMap((s) => s.params))].join(', ');
+    if (!(await askConfirm(t('tplExportSensitiveWarn', names, params)))) return;
+  }
+  const json = serializeTemplatesBundle(templates);
+  download(new Blob([json], { type: 'application/json;charset=utf-8' }), 'chalascrape-templates.json');
+}
+
+// Valida e importa un archivo JSON de plantillas gestionando conflictos de nombre con diálogo propio.
+async function handleImportTemplatesText(rawText) {
+  let imported;
+  try {
+    imported = parseTemplatesImportJson(rawText);
+  } catch {
+    status(t('tplImportErr'));
+    return;
+  }
+  const existingNames = new Set(templates.map((item) => item.name));
+  const conflicts = imported.filter((item) => existingNames.has(item.name));
+  let strategy = 'duplicate';
+  if (conflicts.length > 0) {
+    const replace = await askConfirm(t('tplConflictMsg', conflicts.length), {
+      okText: t('tplReplace'),
+      cancelText: t('tplDuplicate'),
+    });
+    strategy = replace ? 'replace' : 'duplicate';
+  }
+  try {
+    templates = mergeImportedTemplates(templates, imported, strategy);
+    await saveTemplates(templates);
+    renderTemplates();
+    await refreshMatchedTemplate();
+    status(t('tplImportOk', imported.length));
+  } catch (err) {
+    if (err?.code) handleStorageError(err);
+    else status(t('tplImportErr'));
+  }
 }
 
 // ---------- Paginación automática ----------
@@ -462,6 +664,41 @@ async function init() {
     render();
     saveSettingsState();
   });
+  $('applyTplBtn')?.addEventListener('click', () => { if (matchedTemplate) applyTemplate(matchedTemplate); });
+  $('dismissTplBtn')?.addEventListener('click', () => {
+    dismissedTemplateName = matchedTemplate?.name || null;
+    renderTemplateBanner(null, t);
+  });
+  $('saveTplBtn')?.addEventListener('click', openSaveTemplateDialog);
+  $('tplSaveCancel')?.addEventListener('click', () => $('tplDlg').close());
+  $('tplForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const tpl = buildTemplateFromState({
+        name: $('tplName').value,
+        urlPattern: $('tplPattern').value,
+        state,
+      });
+      templates = mergeImportedTemplates(templates, [tpl], 'replace');
+      await saveTemplates(templates);
+      $('tplDlg').close();
+      dismissedTemplateName = null;
+      renderTemplates();
+      await refreshMatchedTemplate();
+      status(t('tplSaved', tpl.name));
+    } catch (err) {
+      if (err?.code) handleStorageError(err);
+      else status(t('tplImportErr'));
+    }
+  });
+  $('exportTplBtn')?.addEventListener('click', exportTemplatesFile);
+  $('importTplBtn')?.addEventListener('click', () => $('importTplFile')?.click());
+  $('importTplFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await handleImportTemplatesText(await file.text());
+  });
 
   // El content script avisa directo al panel cuando el usuario elige (o cancela) un botón o contenedor.
   chrome.runtime.onMessage.addListener(async (msg, sender) => {
@@ -502,6 +739,8 @@ async function init() {
   });
 
   await initLicense((isProNow) => { pro = isProNow; render(); });
+  templates = await loadTemplates().catch(() => []);
+  renderTemplates();
 
   try {
     const { settings, dataset } = await loadAndMigrate();
@@ -525,6 +764,7 @@ async function init() {
       }
       status(keyVersionMismatch ? t('warnKeyVersion') : t('statusRestored'));
       render();
+      await refreshMatchedTemplate();
       return;
     }
   } catch (err) {

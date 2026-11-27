@@ -28,12 +28,16 @@ export function renderNotices({ keyVersionMismatch, crossOriginNotice, t }) {
   $('notice').hidden = notices.length === 0;
 }
 
-// Muestra el modal propio de confirmación y resuelve con true si el usuario acepta o false si cancela.
-export function askConfirm(message) {
+// Muestra el modal propio de confirmación (con etiquetas personalizables) y devuelve Promise<boolean>.
+export function askConfirm(message, { okText = null, cancelText = null } = {}) {
   const dlg = $('confirmDlg');
   const okBtn = $('confirmOk');
   const cancelBtn = $('confirmCancel');
   if (dlg.open) dlg.close();
+  const prevOk = okBtn.textContent;
+  const prevCancel = cancelBtn.textContent;
+  if (okText) okBtn.textContent = okText;
+  if (cancelText) cancelBtn.textContent = cancelText;
   $('confirmMsg').textContent = message;
 
   return new Promise((resolve) => {
@@ -45,6 +49,8 @@ export function askConfirm(message) {
       cancelBtn.removeEventListener('click', onCancel);
       dlg.removeEventListener('cancel', onDialogCancel);
       dlg.removeEventListener('close', onClose);
+      if (okText) okBtn.textContent = prevOk;
+      if (cancelText) cancelBtn.textContent = prevCancel;
       if (dlg.open) dlg.close();
       resolve(accepted);
     };
@@ -59,6 +65,54 @@ export function askConfirm(message) {
     dlg.addEventListener('close', onClose);
     dlg.showModal();
   });
+}
+
+// Muestra u oculta el aviso de plantilla coincidente usando textContent para evitar XSS.
+export function renderTemplateBanner(tpl, t) {
+  const banner = $('tplBanner');
+  if (!banner) return;
+  if (!tpl) {
+    banner.hidden = true;
+    return;
+  }
+  $('tplBannerText').textContent = t('tplBanner', tpl.name);
+  banner.hidden = false;
+}
+
+// Renderiza la lista de plantillas guardadas construyendo nodos con textContent (nunca innerHTML).
+export function renderTemplatesList(templates, { t, onApply, onDelete }) {
+  const list = $('tplList');
+  const empty = $('tplEmpty');
+  if (!list || !empty) return;
+  empty.hidden = templates.length > 0;
+  list.replaceChildren(...templates.map((tpl, idx) => {
+    const li = document.createElement('li');
+    li.className = 'tpl-item';
+    const info = document.createElement('div');
+    info.className = 'tpl-item-info';
+    const name = document.createElement('span');
+    name.className = 'tpl-item-name';
+    name.textContent = tpl.name;
+    const pat = document.createElement('span');
+    pat.className = 'tpl-item-pat';
+    pat.textContent = tpl.urlPattern;
+    info.append(name, pat);
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'primary';
+    applyBtn.textContent = t('tplApply');
+    applyBtn.addEventListener('click', () => onApply(idx));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'ghost';
+    delBtn.textContent = t('tplDelete');
+    delBtn.addEventListener('click', () => onDelete(idx));
+
+    li.append(info, applyBtn, delBtn);
+    return li;
+  }));
 }
 
 const TYPE_OPTIONS = [
@@ -140,6 +194,10 @@ export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRen
     cols.forEach((col, i) => {
       const th = ths[i];
       if (!th) return;
+      const input = th.querySelector('input');
+      if (input && document.activeElement !== input && input.value !== col.name) {
+        input.value = col.name;
+      }
       const select = th.querySelector('.col-type');
       const ambig = th.querySelector('.col-ambig');
       const plan = colPlans[i];
@@ -201,7 +259,7 @@ export function createPanelRenderer({ previewRows, monetizationEnabled, t, onRen
     $('runBtn').textContent = t(running ? 'stop' : 'start');
     for (const id of [
       'detectBtn', 'cycleBtn', 'pickContainerBtn', 'autoModeBtn', 'pickBtn',
-      'clearBtn', 'mode', 'dedupe', 'cleanTypes',
+      'clearBtn', 'mode', 'dedupe', 'cleanTypes', 'applyTplBtn', 'saveTplBtn', 'exportTplBtn', 'importTplBtn',
     ]) {
       if ($(id)) $(id).disabled = busy;
     }

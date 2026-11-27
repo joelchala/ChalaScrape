@@ -24,7 +24,24 @@
       <p id="status" role="status" aria-live="polite"></p>
       <progress id="exportProgress" max="100" value="0" hidden></progress>
       <p id="notice" class="notice" role="status" hidden></p>
+      <div id="tplBanner" class="tpl-banner" hidden>
+        <span id="tplBannerText"></span>
+        <button id="applyTplBtn" class="primary" type="button" data-i18n="tplApply"></button>
+        <button id="dismissTplBtn" class="ghost" type="button">×</button>
+      </div>
     </section>
+
+    <details id="tplSection" class="card">
+      <summary data-i18n="tplTitle"></summary>
+      <div class="row tpl-actions">
+        <button id="saveTplBtn" type="button" data-i18n="tplSave"></button>
+        <button id="exportTplBtn" type="button" data-i18n="tplExport"></button>
+        <button id="importTplBtn" type="button" data-i18n="tplImport"></button>
+        <input id="importTplFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="tplEmpty" class="muted" data-i18n="tplEmpty"></p>
+      <ul id="tplList" class="tpl-list"></ul>
+    </details>
 
     <section class="card">
       <h2><span data-i18n="pagination"></span> <span class="pro-tag">PRO</span></h2>
@@ -104,6 +121,20 @@
       <button id="confirmOk" class="primary" type="button" data-i18n="confirmOk"></button>
       <button id="confirmCancel" class="ghost" type="button" data-i18n="confirmCancel"></button>
     </div>
+  </dialog>
+
+  <dialog id="tplDlg" aria-labelledby="tplDlgTitle">
+    <h2 id="tplDlgTitle" data-i18n="tplSave"></h2>
+    <form id="tplForm">
+      <label for="tplName" data-i18n="tplNameLabel"></label>
+      <input id="tplName" maxlength="120" required>
+      <label for="tplPattern" data-i18n="tplPatternLabel"></label>
+      <input id="tplPattern" maxlength="500" spellcheck="false" required>
+      <div class="row confirm-actions">
+        <button id="tplSaveCancel" class="ghost" type="button" data-i18n="confirmCancel"></button>
+        <button id="tplSaveConfirm" class="primary" type="submit" data-i18n="tplSave"></button>
+      </div>
+    </form>
   </dialog>
 
   <script src="../lib/xlsx.full.min.js"></script>

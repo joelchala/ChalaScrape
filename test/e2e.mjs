@@ -539,6 +539,126 @@ try {
     `typed-data.html: con cleanTypes=false exporta texto original sin pérdida (${rawXlsxName})`);
   await ev(P, `(() => { const ct = document.getElementById('cleanTypes'); ct.checked = true; ct.dispatchEvent(new Event('change')); })()`);
 
+  // --- 16. Plantillas por sitio: guardar, banner no automático, aplicar, paginar, fallback y export/import XSS ---
+  const tplBooks = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/books.html`, 20);
+  await ev(P, `(() => {
+    const inp = document.querySelectorAll('#grid thead input')[2];
+    inp.value = 'Libro';
+    inp.dispatchEvent(new Event('change'));
+  })()`);
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(400);
+  await ev(
+    tplBooks.tab.s,
+    `(() => {
+      const a = document.querySelector('li.next a');
+      a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    })()`
+  );
+  await until(async () => /next/i.test((await ev(P, PANEL)).next), 4000);
+  await ev(P, `document.getElementById('saveTplBtn').click()`);
+  await until(() => ev(P, `document.getElementById('tplDlg').open`), 3000);
+  await ev(P, `(() => {
+    document.getElementById('tplName').value = 'Books Demo';
+    document.getElementById('tplPattern').value = '${BASE_URL}/fixtures/books.html*';
+    document.getElementById('tplSaveConfirm').click();
+  })()`);
+  await until(async () => !(await ev(P, `document.getElementById('tplDlg').open`)), 3000);
+
+  // Recarga books.html y valida que NO aplica en silencio, sino que muestra #tplBanner; al pulsar Aplicar renombra y pagina a 60.
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/books.html`, 20);
+  const bannerState = await until(async () => await ev(P, `(() => {
+    const b = document.getElementById('tplBanner');
+    return !b.hidden ? document.getElementById('tplBannerText').textContent : null;
+  })()`), 4000);
+  st = await ev(P, PANEL);
+  ok(Boolean(bannerState) && bannerState.includes('Books Demo') && !st.heads.includes('Libro') && !/next/i.test(st.next),
+    `plantillas: muestra aviso sin aplicar en silencio ("${bannerState}")`);
+
+  await ev(P, `document.getElementById('applyTplBtn').click()`);
+  await until(async () => {
+    const v = await ev(P, PANEL);
+    return v.heads.includes('Libro') && /next/i.test(v.next);
+  }, 5000);
+  st = await ev(P, PANEL);
+  ok(st.heads.includes('Libro') && /next/i.test(st.next),
+    `plantillas: aplicar con 1 clic restaura cabecera "Libro" y botón "next"`);
+
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change'));
+    const d = document.getElementById('delay'); d.value = '1.5'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && parseInt((await ev(P, PANEL)).counts, 10) >= 60, 30000, 400);
+  st = await ev(P, PANEL);
+  ok(parseInt(st.counts, 10) === 60, `plantillas: pagina con plantilla aplicada hasta 60 libros (${st.counts})`);
+
+  // Export/import JSON de ida y vuelta + XSS literal en nombre + fallback con selector inexistente.
+  for (const f of fs.readdirSync(dlDir)) if (f.endsWith('.json')) fs.unlinkSync(path.join(dlDir, f));
+  await ev(P, `document.getElementById('exportTplBtn').click()`, true);
+  const tplJsonName = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
+  const tplBundle = tplJsonName ? JSON.parse(fs.readFileSync(path.join(dlDir, tplJsonName), 'utf8')) : null;
+  ok(tplBundle?.schemaVersion === 1 && tplBundle?.templates?.length === 1 && tplBundle.templates[0].name === 'Books Demo',
+    `plantillas: exporta JSON válido (${tplJsonName})`);
+
+  const xssName = '<img src=x onerror="window.__xss=1">';
+  const brokenTpl = {
+    ...tplBundle.templates[0],
+    name: xssName,
+    urlPattern: `${BASE_URL}/fixtures/books.html*`,
+    group: { sel: '#no-existe-contenedor', key: 'li.nope', frameSel: '', frameUrl: '', manual: false },
+  };
+  const importPath = path.join(workDir, 'import-templates.json');
+  fs.writeFileSync(importPath, JSON.stringify({ schemaVersion: 1, templates: [brokenTpl] }), 'utf8');
+
+  const docNode = await send('DOM.getDocument', {}, P);
+  const fileNode = await send('DOM.querySelector', { nodeId: docNode.root.nodeId, selector: '#importTplFile' }, P);
+  await send('DOM.setFileInputFiles', { nodeId: fileNode.nodeId, files: [importPath] }, P);
+  await until(async () => await ev(P, `document.querySelectorAll('#tplList .tpl-item').length === 2`), 4000);
+  const xssCheck = await ev(P, `(() => ({
+    xss: window.__xss,
+    names: [...document.querySelectorAll('#tplList .tpl-item-name')].map((e) => e.textContent),
+  }))()`);
+  ok(xssCheck.xss === undefined && xssCheck.names.includes(xssName),
+    `plantillas: importa JSON con texto literal seguro sin XSS (${xssCheck.names[1]})`);
+
+  // Aplica la plantilla rota en el listado y verifica fallback automático con aviso claro.
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/books.html`, 20);
+  await ev(P, `document.querySelectorAll('#tplList .tpl-item button.primary')[1].click()`);
+  const fallbackSt = await until(async () => {
+    const v = await ev(P, PANEL);
+    return /ya no coincide|no longer matches/i.test(v.status) ? v : null;
+  }, 6000) || await ev(P, PANEL);
+  ok(/ya no coincide|no longer matches/i.test(fallbackSt.status) && fallbackSt.rows === 20,
+    `plantillas: si el selector falla, avisa y vuelve a autodetección (${fallbackSt.status})`);
+
+  // Aviso de privacidad al exportar plantilla con parámetro sensible (?token=abc).
+  const sensPath = path.join(workDir, 'import-sensitive.json');
+  fs.writeFileSync(sensPath, JSON.stringify({
+    schemaVersion: 1,
+    templates: [{ ...tplBundle.templates[0], name: 'Con Token', urlPattern: `${BASE_URL}/fixtures/books.html?token=abc` }],
+  }), 'utf8');
+  const docNode2 = await send('DOM.getDocument', {}, P);
+  const fileNode2 = await send('DOM.querySelector', { nodeId: docNode2.root.nodeId, selector: '#importTplFile' }, P);
+  await send('DOM.setFileInputFiles', { nodeId: fileNode2.nodeId, files: [sensPath] }, P);
+  await until(async () => await ev(P, `document.querySelectorAll('#tplList .tpl-item').length === 3`), 4000);
+  for (const f of fs.readdirSync(dlDir)) if (f.endsWith('.json')) fs.unlinkSync(path.join(dlDir, f));
+  await ev(P, `document.getElementById('exportTplBtn').click()`, true);
+  const warnOpen = await until(() => ev(P, `document.getElementById('confirmDlg').open`), 3000);
+  const warnText = await ev(P, `document.getElementById('confirmMsg').textContent`);
+  await ev(P, `document.getElementById('confirmCancel').click()`);
+  await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 3000);
+  await sleep(150);
+  const noneAfterCancel = fs.readdirSync(dlDir).filter((f) => f.endsWith('.json')).length === 0;
+  ok(Boolean(warnOpen) && /token/i.test(warnText) && noneAfterCancel,
+    `plantillas: export con parámetro ?token= muestra aviso y cancelar evita descarga`);
+  await ev(P, `document.getElementById('exportTplBtn').click()`, true);
+  await until(() => ev(P, `document.getElementById('confirmDlg').open`), 3000);
+  await ev(P, `document.getElementById('confirmOk').click()`);
+  const sensJsonName = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
+  ok(Boolean(sensJsonName), `plantillas: confirmar aviso permite exportar JSON (${sensJsonName})`);
+
   // --- Opcional --live: sitios reales ---
   if (liveMode) {
     const liveBooks = await resetAndDetect(extId, P, 'https://books.toscrape.com/', 20);

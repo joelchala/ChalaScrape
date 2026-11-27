@@ -8,7 +8,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 |---|---|
 | `manifest.json`, `background.js` | Manifest V3 (`v1.3.0`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
 | `content/` | Detector robusto (`dom.js`, `detector.js`, `overlay.css`): respaldo estructural (Tailwind/hash), rejillas ARIA, Shadow DOM abierto, iframes del mismo origen, aviso de cross-origin y selección manual. |
-| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), fusión y deduplicación (`merge.js`), paginación y resolución de frame (`paginate.js`), UI y diálogos (`ui.js`), limpieza de tipos (`types.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), orquestador (`app.js`) y licencias inactivas (`index.html`, `styles.css`, `license.js`). |
+| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), fusión y deduplicación (`merge.js`), paginación y resolución de frame (`paginate.js`), UI y diálogos (`ui.js`), limpieza de tipos (`types.js`), plantillas por sitio (`templates.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), orquestador (`app.js`) y licencias inactivas (`index.html`, `styles.css`, `license.js`). |
 | `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
 | `lib/` | SheetJS 0.20.3 (`xlsx.full.min.js`), incluido localmente. |
 | `_locales/` | Español (`es`, por defecto) e inglés (`en`). |
@@ -17,7 +17,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
@@ -39,6 +39,13 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 - IndexedDB conserva siempre las cadenas originales extraídas de la página.
 - Al activar **Limpieza de tipos (Excel)**, la extensión infiere por columna (umbral mínimo del 80 % de celdas no vacías; en la vista previa usa una muestra acotada con caché y al exportar recorre todo el dataset) números (`es`, `en`, `fr` y negativos contables), monedas, porcentajes y fechas (en serie UTC sin desfase de zona horaria), y señala en la cabecera cualquier columna ambigua (por ejemplo `1.234`, `1,500` o `05/06/2026`) para que el usuario elija el formato regional. Ceros a la izquierda (`00123`), teléfonos y números con más de 15 dígitos significativos permanecen como texto. Fechas con hora (`2026-11-27 14:30`) y fechas con nombre de mes (`27 nov 2026`, `Nov 27, 2026`) se conservan como texto en esta versión.
 - **CSV, TSV y JSON conservan el texto original** sin alteraciones para preservar el dato crudo en texto plano y no romper delimitadores ni formatos locales, mientras que **`.xlsx`** escribe los valores numéricos y fechas reales con su formato de celda (`z`) respetando decimales y ausencia de separadores de miles (por ejemplo años como `2026` usan formato `"0"`).
+
+## Plantillas por sitio
+
+- Guarda la configuración completa de extracción de un sitio (`group`, columnas renombradas/ocultas por `col.key`, tipos de columna, botón «Siguiente», modo, retardo, `dedupe`, `cleanTypes` y `keyVersion`) en `chrome.storage.local` bajo `templates`.
+- Usa coincidencia por comodín simple (`*`) en O(N·M) sin expresiones regulares escritas por el usuario (inmune a ReDoS y compatible con Firefox 140+). Al sugerir el patrón desde una pestaña elimina automáticamente la query y el hash (`origin + pathname + *`) y, al exportar, advierte si algún patrón contiene parámetros potencialmente sensibles (`token`, `session`, `sid`, `key`, `auth`, `password`, `email`, `user`). Al visitar una URL coincidente muestra un aviso discreto para aplicar la plantilla más específica con un clic (nunca la aplica en silencio) y vuelve a la autodetección con aviso si el contenedor o sus claves ya no coinciden.
+- **Limitación en SPAs:** la coincidencia de plantilla y el aviso correspondiente se evalúan únicamente al pulsar **Detectar datos** o al abrir/restaurar el panel; las navegaciones internas de una *Single Page Application* que cambien la URL sin volver a detectar no re-evalúan automáticamente el banner.
+- La importación/exportación JSON exige `schemaVersion: 1`, rechaza campos desconocidos y prototipos peligrosos, limita a `1 MB` / `200` plantillas y renderiza todos los textos mediante `textContent` (nunca `innerHTML`).
 
 ## Modo gratuito e interruptor de monetización
 
@@ -91,6 +98,12 @@ node test/scroll.test.mjs
 
 # Detector (clases no confiables, huella estructural, Shadow DOM)
 node test/detector.test.mjs
+
+# Limpieza de tipos y formato z para Excel
+node test/types.test.mjs
+
+# Plantillas por sitio y validación de JSON no confiable
+node test/templates.test.mjs
 
 # Extensión real en un navegador con fixtures locales (opcional: --live para sitios externos)
 node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"
