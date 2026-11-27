@@ -33,7 +33,7 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 - **Propósito único** y **justificación de cada permiso:** los textos en inglés de LISTING.md, sección 4.
   Chrome los pide por separado para `activeTab`, `scripting`, `sidePanel` y `storage`. No hay permisos de host.
 - **¿Usa código remoto?** No.
-- **Datos que se recopilan:** ninguno. En `v1.1.0` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y 100 % local: no transmite datos ni claves a ningún servidor.
+- **Datos que se recopilan:** ninguno. En `v1.3.1` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y sin recopilación de datos: para paginar puede solicitar las páginas siguientes del mismo sitio visitado usando tu sesión del navegador y las procesa localmente, sin enviar datos a ChalaScrape ni a terceros.
 - **Las tres certificaciones:** marcarlas (no se venden datos, no se usan fuera del propósito, no se usan para crédito).
 - **Política de privacidad:** `https://scrape.chaladev.site/privacy.html`
 

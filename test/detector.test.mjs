@@ -28,6 +28,7 @@ function loadDomHelpers() {
     location: { href: 'https://example.test/page', origin: 'https://example.test' },
     CSS: { escape: (s) => s },
     URL,
+    TextDecoder,
   };
   ctx.window = ctx;
   vm.runInNewContext(domSource, ctx);
@@ -108,7 +109,85 @@ function testQueryDeep() {
   assert.equal(D.queryDeep('#missing >>> .offers', fakeDoc), null);
 }
 
+// Verifica utilidades para documentos inertes (isInertVisible, abs con base y sameOriginHref).
+function testInertAndSameOriginHref() {
+  assert.equal(D.abs('page-2.html', 'https://example.test/dir/page-1.html'), 'https://example.test/dir/page-2.html');
+
+  const visNode = { hidden: false, getAttribute: () => 'color: red;' };
+  const hiddenAttr = { hidden: true, getAttribute: () => '' };
+  const hiddenCss = { hidden: false, getAttribute: () => 'padding: 4px; display: none;' };
+  assert.equal(D.isInertVisible(visNode), true);
+  assert.equal(D.isInertVisible(hiddenAttr), false);
+  assert.equal(D.isInertVisible(hiddenCss), false);
+
+  const link = (href, { disabled = false } = {}) => ({
+    localName: 'a',
+    getAttribute: (k) => (k === 'href' ? href : null),
+    closest: (sel) => (disabled && sel.includes('disabled') ? {} : null),
+  });
+
+  assert.equal(D.sameOriginHref(link('link-pages-2.html'), 'https://example.test/list.html'), 'https://example.test/link-pages-2.html');
+  assert.equal(D.sameOriginHref(link('?page=2#top'), 'https://example.test/list.html'), 'https://example.test/list.html?page=2');
+  assert.equal(D.sameOriginHref(link('#next'), 'https://example.test/list.html'), '');
+  assert.equal(D.sameOriginHref(link('javascript:void(0)'), 'https://example.test/list.html'), '');
+  assert.equal(D.sameOriginHref(link('https://other.test/p2'), 'https://example.test/list.html'), '');
+  assert.equal(D.sameOriginHref(link('list.html'), 'https://example.test/list.html'), '');
+  assert.equal(D.sameOriginHref(link('link-pages-2.html', { disabled: true }), 'https://example.test/list.html'), '');
+
+  // Botón hijo envuelto en un <a href> padre del mismo origen.
+  const wrappedBtn = {
+    localName: 'button',
+    getAttribute: () => null,
+    closest: (sel) => (sel === 'a[href]' ? link('/next') : null),
+  };
+  assert.equal(D.sameOriginHref(wrappedBtn, 'https://example.test/p1'), 'https://example.test/next');
+}
+
+// Verifica decodificación HTML según Content-Type, <meta charset>, <meta http-equiv="Content-Type"> y UTF-8.
+function testDecodeHtmlBytes() {
+  // Codificador simple windows-1252 para bytes de prueba con tildes, ñ y €.
+  const toWin1252 = (str) => Uint8Array.from([...str].map((ch) => {
+    const cp = ch.codePointAt(0);
+    if (cp === 0x20AC) return 0x80;
+    if (cp <= 0xFF) return cp;
+    throw new Error('No CP1252: ' + ch);
+  }));
+
+  const sample = 'España y León · Niño · 14,50 €';
+  const body1 = `<p>${sample}</p>`;
+  assert.equal(
+    D.decodeHtmlBytes(toWin1252(body1), 'text/html; charset=windows-1252'),
+    body1,
+    'debe decodificar windows-1252 desde Content-Type'
+  );
+
+  const metaCharset = `<html><head><meta charset="windows-1252"></head><body>${sample}</body></html>`;
+  assert.equal(
+    D.decodeHtmlBytes(toWin1252(metaCharset), 'text/html'),
+    metaCharset,
+    'debe detectar <meta charset="windows-1252">'
+  );
+
+  const metaHttpEquiv =
+    `<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252"></head><body>${sample}</body></html>`;
+  assert.equal(
+    D.decodeHtmlBytes(toWin1252(metaHttpEquiv), ''),
+    metaHttpEquiv,
+    'debe detectar <meta http-equiv="Content-Type">'
+  );
+
+  const utf8Bytes = new TextEncoder().encode(`<p>${sample}</p>`);
+  assert.equal(D.decodeHtmlBytes(utf8Bytes, 'text/html'), `<p>${sample}</p>`, 'sin charset debe usar UTF-8');
+  assert.equal(
+    D.decodeHtmlBytes(utf8Bytes, 'text/html; charset=desconocido-xyz'),
+    `<p>${sample}</p>`,
+    'charset inválido debe caer en UTF-8 sin lanzar excepción'
+  );
+}
+
 testClassReliability();
 testStructuralKey();
 testQueryDeep();
+testInertAndSameOriginHref();
+testDecodeHtmlBytes();
 console.log('detector: TODO OK');

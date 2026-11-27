@@ -37,7 +37,13 @@ const mainSrv = http.createServer((req, res) => {
     res.end('Not found');
     return;
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'text/html; charset=utf-8' });
+  let ctype = MIME[path.extname(full)] || 'text/html; charset=utf-8';
+  if (cleanUrl === 'fixtures/latin1-pages-1.html' || cleanUrl === 'fixtures/latin1-pages-2.html') {
+    ctype = 'text/html; charset=windows-1252';
+  } else if (cleanUrl === 'fixtures/latin1-pages-3.html') {
+    ctype = 'text/html'; // sin charset en header: debe usar <meta http-equiv="Content-Type">
+  }
+  res.writeHead(200, { 'Content-Type': ctype });
   fs.createReadStream(full).pipe(res);
 });
 const crossSrv = http.createServer((_req, res) => {
@@ -658,6 +664,94 @@ try {
   await ev(P, `document.getElementById('confirmOk').click()`);
   const sensJsonName = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
   ok(Boolean(sensJsonName), `plantillas: confirmar aviso permite exportar JSON (${sensJsonName})`);
+
+  // --- Paginación por fetch del mismo origen sin navegar la pestaña (3 páginas) ---
+  const { tab: linkTab } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/link-pages-1.html`, 8);
+  await ev(linkTab.s, `window.__stayOnPage1 = 'intact'`);
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(400);
+  await ev(linkTab.s, `(() => { const a = document.querySelector('.next-link');
+    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); })()`);
+  await until(() => ev(P, PANEL).then((v) => /Siguiente/i.test(v.next)), 5000);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change'));
+    const d = document.getElementById('delay'); d.value = '1.0'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  const seenFetchStatus = await until(
+    async () => /descargando en segundo plano|downloading in background/i.test((await ev(P, PANEL)).status),
+    5000,
+    100,
+  );
+  await until(async () => !(await ev(P, PANEL)).running && parseInt((await ev(P, PANEL)).counts, 10) >= 24, 20000, 300);
+  const linkSt = await ev(P, PANEL);
+  const linkPageState = await ev(linkTab.s, `({ href: location.href, marker: window.__stayOnPage1 })`);
+  ok(
+    Boolean(seenFetchStatus) &&
+      parseInt(linkSt.counts, 10) === 24 &&
+      linkPageState.href.endsWith('/fixtures/link-pages-1.html') &&
+      linkPageState.marker === 'intact',
+    `link-pages: fetch mismo origen acumula 24 filas sin navegar y muestra descarga en segundo plano (${linkSt.counts})`,
+  );
+
+  // --- Codificación windows-1252 vía Content-Type y <meta http-equiv="Content-Type"> ---
+  const { tab: latinTab } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/latin1-pages-1.html`, 4);
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(400);
+  await ev(latinTab.s, `(() => { const a = document.querySelector('.next-link');
+    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); })()`);
+  await until(() => ev(P, PANEL).then((v) => /Siguiente/i.test(v.next)), 5000);
+  await ev(P, `(() => {
+    const d = document.getElementById('delay'); d.value = '0.8'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && parseInt((await ev(P, PANEL)).counts, 10) >= 12, 20000, 300);
+  const latinIdb = await ev(P, IDB_DATA);
+  const latinEndHref = await ev(latinTab.s, `location.href`);
+  const expectedLatin2And3 = [
+    ['L5', 'España y León', '14,50 €'],
+    ['L6', 'Canción de cuna', '15,50 €'],
+    ['L7', 'Corazón de melón', '16,50 €'],
+    ['L8', 'Muñeca de paño', '17,50 €'],
+    ['L9', 'Señal de tránsito', '18,50 €'],
+    ['L10', 'Diseño gráfico', '19,50 €'],
+    ['L11', 'Peña folclórica', '20,50 €'],
+    ['L12', 'Año nuevo', '21,50 €'],
+  ];
+  const actualLatin2And3 = (latinIdb?.rows || []).slice(4).map((r) => [r[0], r[1], r[2]]);
+  ok(
+    latinEndHref.endsWith('/fixtures/latin1-pages-1.html') &&
+      JSON.stringify(actualLatin2And3) === JSON.stringify(expectedLatin2And3),
+    'latin1-pages (windows-1252): páginas 2 y 3 coinciden carácter por carácter sin navegar',
+  );
+
+  // --- Calidad de fetch: precios rellenados con JS (< 50 % campos llenos) cae a modo clic ---
+  const { tab: jsTab } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/js-price-1.html`, 6);
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(400);
+  await ev(jsTab.s, `(() => { const a = document.querySelector('.next-link');
+    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); })()`);
+  await until(() => ev(P, PANEL).then((v) => /Siguiente/i.test(v.next)), 5000);
+  await ev(P, `(() => {
+    const d = document.getElementById('delay'); d.value = '1.0'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  const seenJsFallback = await until(
+    async () => /requiere JavaScript|requires JavaScript/i.test((await ev(P, PANEL)).status),
+    6000,
+    100,
+  );
+  await until(async () => !(await ev(P, PANEL)).running && parseInt((await ev(P, PANEL)).counts, 10) >= 18, 25000, 300);
+  const jsIdb = await ev(P, IDB_DATA);
+  const allPopulated = (jsIdb?.rows || []).length === 18 &&
+    jsIdb.rows.every((r) => /^\$\d+\.\d{2}$/.test(r[1]) && r[2] === 'Disponible');
+  ok(
+    Boolean(seenJsFallback) && allPopulated,
+    `js-price: densidad < 50% en fetch cambia a modo clic y extrae 18 filas completas`,
+  );
 
   // --- Opcional --live: sitios reales ---
   if (liveMode) {

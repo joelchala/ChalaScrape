@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Catálogo paginado por enlaces — Página 1</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; background: #f8fafc; }
+    .catalog { width: 100%; border-collapse: collapse; background: #fff; }
+    .catalog th, .catalog td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+    .pager { display: flex; gap: 12px; align-items: center; margin-top: 16px; }
+    .disabled { opacity: 0.4; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <h1>Catálogo por enlaces (Página 1 de 3)</h1>
+  <table class="catalog">
+    <thead><tr><th>Código</th><th>Producto</th><th>Precio</th></tr></thead>
+    <tbody>
+      <tr><td>LP-01</td><td><a href="item-1.html">Producto 1</a></td><td>$11.00</td></tr>
+      <tr><td>LP-02</td><td><a href="item-2.html">Producto 2</a></td><td>$12.00</td></tr>
+      <tr><td>LP-03</td><td><a href="item-3.html">Producto 3</a></td><td>$13.00</td></tr>
+      <tr><td>LP-04</td><td><a href="item-4.html">Producto 4</a></td><td>$14.00</td></tr>
+      <tr><td>LP-05</td><td><a href="item-5.html">Producto 5</a></td><td>$15.00</td></tr>
+      <tr><td>LP-06</td><td><a href="item-6.html">Producto 6</a></td><td>$16.00</td></tr>
+      <tr><td>LP-07</td><td><a href="item-7.html">Producto 7</a></td><td>$17.00</td></tr>
+      <tr><td>LP-08</td><td><a href="item-8.html">Producto 8</a></td><td>$18.00</td></tr>
+    </tbody>
+  </table>
+  <nav class="pager">
+    <span>Página 1 de 3</span>
+    <a class="next-link" href="link-pages-2.html">Siguiente</a>
+  </nav>
+</body>
+</html>

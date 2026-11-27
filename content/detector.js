@@ -12,33 +12,48 @@
   const isTable = (c) => c.container.localName === 'table';
   const isAria = (c) => c.key === 'aria:row';
 
+  // Extrae texto normalizado evitando nodos ocultos en DOM vivo y omitiendo script/style en DOMParser.
+  function nodeText(el, inert = false) {
+    if (!el) return '';
+    if (!inert) return D.clean(el.innerText);
+    if (!el.querySelector?.('script, style, noscript')) return D.clean(el.textContent);
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
+    return D.clean(clone.textContent);
+  }
+
   // Obtiene los ítems visibles de un contenedor según el tipo de clave (tabla, ARIA, huella o seg).
-  function itemsOf(container, key) {
+  function itemsOf(container, key, inert = false) {
+    const isVis = inert ? D.isInertVisible : D.visible;
     if (container.localName === 'table') {
-      return [...container.rows].filter((r) => r.querySelector('td')).filter(D.visible);
+      return [...container.rows].filter((r) => r.querySelector('td')).filter(isVis);
     }
     if (key === 'aria:row') {
-      return D.ariaRows(container).filter((r) => r.querySelector(D.ARIA_CELL_SEL)).filter(D.visible);
+      return D.ariaRows(container).filter((r) => r.querySelector(D.ARIA_CELL_SEL)).filter(isVis);
     }
     if (key?.startsWith('~')) {
       const target = key.slice(1);
       return [...container.children]
-        .filter((c) => !D.SKIP.has(c.localName) && D.structKey(c) === target)
-        .filter(D.visible);
+        .filter((c) => !D.SKIP.has(c.localName) && D.structKey(c, inert) === target)
+        .filter(isVis);
     }
-    return [...container.children].filter((c) => D.seg(c) === key).filter(D.visible);
+    return [...container.children].filter((c) => D.seg(c) === key).filter(isVis);
   }
 
   // Puntaje: cantidad × tamaño × parecido estructural. Favorece listados grandes y homogéneos
   // frente a menús (ítems pequeños) y secciones de página (pocas y muy distintas entre sí).
-  function score(items) {
+  function score(items, inert = false) {
     const sample = items.slice(0, 20);
     let area = 0;
     let filled = 0;
     const sizes = [];
     for (const it of sample) {
-      const r = it.getBoundingClientRect();
-      area += r.width * r.height;
+      if (inert) {
+        area += 10000;
+      } else {
+        const r = it.getBoundingClientRect();
+        area += r.width * r.height;
+      }
       if (D.clean(it.textContent) || it.querySelector('img')) filled++;
       sizes.push(it.getElementsByTagName('*').length + 1);
     }
@@ -48,16 +63,16 @@
     return items.length * Math.sqrt(area / sample.length) / (1 + sd / mean);
   }
 
-  // Busca candidatos en el DOM principal y en todos los ShadowRoot abiertos accesibles.
-  function findCandidates() {
+  // Busca candidatos en el documento indicado (vivo o inerte) y sus ShadowRoot abiertos accesibles.
+  function findCandidates(rootDoc = document, inert = false) {
     const out = [];
-    for (const root of D.allRoots()) {
+    for (const root of D.allRoots(rootDoc)) {
       for (const table of root.querySelectorAll('table')) {
-        const items = itemsOf(table, 'tr');
+        const items = itemsOf(table, 'tr', inert);
         if (items.length >= 2) out.push({ container: table, key: 'tr', items });
       }
       for (const grid of root.querySelectorAll('[role="table"], [role="grid"], [role="treegrid"]')) {
-        const items = itemsOf(grid, 'aria:row');
+        const items = itemsOf(grid, 'aria:row', inert);
         if (items.length >= 2) out.push({ container: grid, key: 'aria:row', items });
       }
       for (const el of root.querySelectorAll('*')) {
@@ -73,7 +88,7 @@
             const k = D.seg(c);
             segCounts[k] = (segCounts[k] || 0) + 1;
           }
-          const sk = D.structKey(c);
+          const sk = D.structKey(c, inert);
           if (sk) {
             const k = '~' + sk;
             structCounts[k] = (structCounts[k] || 0) + 1;
@@ -83,7 +98,7 @@
         const coveredSets = [];
         for (const key in segCounts) {
           if (segCounts[key] < 3) continue;
-          const items = itemsOf(el, key);
+          const items = itemsOf(el, key, inert);
           if (items.length >= 3) {
             out.push({ container: el, key, items });
             coveredSets.push(new Set(items));
@@ -93,7 +108,7 @@
         // Solo recurre a la huella estructural si no está ya cubierto por una clase confiable equivalente.
         for (const key in structCounts) {
           if (structCounts[key] < 3) continue;
-          const items = itemsOf(el, key);
+          const items = itemsOf(el, key, inert);
           if (items.length < 3) continue;
           const alreadyCovered = coveredSets.some(
             (set) => set.size === items.length && items.every((it) => set.has(it))
@@ -102,41 +117,48 @@
         }
       }
     }
-    for (const c of out) c.score = score(c.items);
+    for (const c of out) c.score = score(c.items, inert);
     return out.filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12);
   }
 
   const describe = (c) => ({ sel: D.cssPath(c.container), key: c.key, score: c.score || 0 });
 
-  // Reubica el grupo tras una navegación o scroll (soporta Shadow DOM abierto vía queryDeep).
-  function resolve(group) {
+  // Reubica el grupo tras una navegación, scroll o carga por fetch (soporta documento inerte).
+  function resolve(group, rootDoc = document, inert = false) {
     if (!group) return null;
     let container = null;
-    try { container = D.queryDeep(group.sel); } catch { /* selector inválido en esta página */ }
+    try { container = D.queryDeep(group.sel, rootDoc); } catch { /* selector inválido en esta página */ }
     if (container) {
-      const items = itemsOf(container, group.key);
+      const items = itemsOf(container, group.key, inert);
       if (items.length) return { container, key: group.key, items };
     }
     if (group.strict) return null;
-    const all = findCandidates();
+    const all = findCandidates(rootDoc, inert);
     return all.find((c) => c.key === group.key) || all[0] || null;
   }
 
   // ---------- Extracción ----------
 
-  const imgSrc = (img) => {
+  const imgSrc = (img, baseUrl = location.href) => {
     const s = img.getAttribute('data-src') || img.currentSrc || img.getAttribute('src') || '';
-    return s.startsWith('data:') ? '' : s && D.abs(s);
+    return s.startsWith('data:') ? '' : s && D.abs(s, baseUrl);
   };
-  const linkHref = (a) => (/^(javascript|data):/i.test(a.getAttribute('href')) ? '' : a.href);
+  const linkHref = (a, baseUrl = null) => {
+    const raw = a.getAttribute('href') || '';
+    if (!raw || /^(javascript|data):/i.test(raw)) return '';
+    return baseUrl ? D.abs(raw, baseUrl) : a.href;
+  };
 
   // Recorre un ítem (y su shadowRoot abierto si tiene) emitiendo clave estable, nombre sugerido y valor.
-  function walk(el, path, put, cls = '') {
-    if (D.SKIP.has(el.localName) || !el.checkVisibility()) return;
+  function walk(el, path, put, cls = '', opts = {}) {
+    const inert = Boolean(opts.inert);
+    const vis = inert ? D.isInertVisible(el) : el.checkVisibility();
+    if (D.SKIP.has(el.localName) || !vis) return;
     const rel = D.reliableClass(el);
     cls = rel || cls;
     const name = D.clean((cls || el.localName).replace(/[-_]+/g, ' '));
-    if (el.localName === 'img') return put(path + '@src', `${name} (${t('colImage')})`, imgSrc(el));
+    const baseUrl = inert ? (opts.baseUrl || location.href) : null;
+    if (el.localName === 'img') return put(path + '@src', `${name} (${t('colImage')})`, imgSrc(el, opts.baseUrl));
 
     if (el.shadowRoot) {
       const nth = {};
@@ -144,33 +166,37 @@
         if (D.SKIP.has(child.localName)) continue;
         const s = D.seg(child);
         nth[s] = (nth[s] || 0) + 1;
-        walk(child, `${path}>>>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls);
+        walk(child, `${path}>>>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls, opts);
       }
     }
 
     if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) {
-      put(path, name, D.clean(el.innerText));
+      put(path, name, nodeText(el, inert));
       el.querySelectorAll('a[href], img').forEach((d, i) => (d.localName === 'img'
-        ? put(`${path}@src${i}`, `${name} (${t('colImage')})`, imgSrc(d))
-        : put(`${path}@href${i}`, `${name} (${t('colLink')})`, linkHref(d))));
+        ? put(`${path}@src${i}`, `${name} (${t('colImage')})`, imgSrc(d, opts.baseUrl))
+        : put(`${path}@href${i}`, `${name} (${t('colLink')})`, linkHref(d, baseUrl))));
     } else {
       const nth = {};
       for (const child of el.children) {
         const s = D.seg(child);
         nth[s] = (nth[s] || 0) + 1;
-        walk(child, `${path}>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls);
+        walk(child, `${path}>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls, opts);
       }
     }
-    if (el.localName === 'a' && el.hasAttribute('href')) put(path + '@href', `${name} (${t('colLink')})`, linkHref(el));
+    if (el.localName === 'a' && el.hasAttribute('href')) {
+      put(path + '@href', `${name} (${t('colLink')})`, linkHref(el, baseUrl));
+    }
   }
 
-  function tableHeads(table) {
+  function tableHeads(table, inert = false) {
     const row = table.tHead?.rows[0] || [...table.rows].find((r) => !r.querySelector('td'));
-    return row ? [...row.cells].map((c) => D.clean(c.innerText)) : [];
+    return row ? [...row.cells].map((c) => nodeText(c, inert)) : [];
   }
 
-  function extract(c) {
-    const heads = isTable(c) ? tableHeads(c.container) : isAria(c) ? D.ariaTableHeads(c.container) : null;
+  function extract(c, opts = {}) {
+    const inert = Boolean(opts.inert);
+    const baseUrl = opts.baseUrl || location.href;
+    const heads = isTable(c) ? tableHeads(c.container, inert) : isAria(c) ? D.ariaTableHeads(c.container, inert) : null;
     const cols = new Map();
     const recs = c.items.map((item) => {
       const rec = {};
@@ -185,12 +211,12 @@
           const name = heads[i] || `${t('colDefault')} ${i + 1}`;
           const a = cell.querySelector('a[href]');
           const img = cell.querySelector('img');
-          put('c' + i, name, D.clean(cell.innerText));
-          if (a) put(`c${i}@href`, `${name} (${t('colLink')})`, linkHref(a));
-          if (img) put(`c${i}@src`, `${name} (${t('colImage')})`, imgSrc(img));
+          put('c' + i, name, nodeText(cell, inert));
+          if (a) put(`c${i}@href`, `${name} (${t('colLink')})`, linkHref(a, inert ? baseUrl : null));
+          if (img) put(`c${i}@src`, `${name} (${t('colImage')})`, imgSrc(img, baseUrl));
         });
       } else {
-        walk(item, '', put);
+        walk(item, '', put, '', opts);
       }
       return rec;
     });
@@ -215,15 +241,19 @@
 
   // ---------- Botón "Siguiente" y Selección manual de contenedor ----------
 
-  const nextLabel = (el) => D.clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title).slice(0, 80);
+  const nextLabel = (el, inert = false) => {
+    const txt = nodeText(el, inert) || D.clean(el.value || el.getAttribute?.('aria-label') || el.title);
+    return txt.slice(0, 80);
+  };
 
-  function findNext(d) {
+  function findNext(d, rootDoc = document, inert = false) {
+    if (!d) return null;
     let el = null;
-    try { el = D.queryDeep(d.sel); } catch { /* selector inválido */ }
-    if (el && nextLabel(el) === d.label) return el;
-    for (const root of D.allRoots()) {
+    try { el = D.queryDeep(d.sel, rootDoc); } catch { /* selector inválido */ }
+    if (el && nextLabel(el, inert) === d.label) return el;
+    for (const root of D.allRoots(rootDoc)) {
       const match = [...root.querySelectorAll(d.tag)]
-        .filter((e) => D.classOf(e) === d.cls && nextLabel(e) === d.label)
+        .filter((e) => D.classOf(e) === d.cls && nextLabel(e, inert) === d.label)
         .pop();
       if (match) return match;
     }
@@ -387,6 +417,75 @@
     return { total: cands.length, index: idx, group: describe(c), ...extract(c) };
   }
 
+  let fetchController = null;
+
+  // Detecta páginas de desafío anti-bot/Cloudflare cuando el HTML devuelto no contiene filas reales.
+  function isChallengePage(doc) {
+    if (!doc) return false;
+    if (doc.querySelector('#cf-challenge-running, form#challenge-form, [data-ray], .cf-browser-verification')) {
+      return true;
+    }
+    const title = D.clean(doc.title || '');
+    const sample = D.clean(doc.body?.textContent || '').slice(0, 600);
+    return /just a moment|checking your browser|attention required|verify you are human|ddos-guard/i.test(
+      `${title} ${sample}`
+    );
+  }
+
+  // Descarga una página del mismo origen con cookies de sesión y la analiza de forma inerte sin navegar.
+  async function fetchSameOriginPage({ url, group, next }) {
+    let parsedUrl = null;
+    try {
+      parsedUrl = new URL(url, location.href);
+    } catch {
+      return { crossOrigin: true };
+    }
+    if (!/^https?:$/.test(parsedUrl.protocol) || parsedUrl.origin !== location.origin) {
+      return { crossOrigin: true };
+    }
+
+    fetchController?.abort();
+    const controller = new AbortController();
+    fetchController = controller;
+
+    let res = null;
+    try {
+      res = await fetch(parsedUrl.href, { credentials: 'same-origin', signal: controller.signal });
+    } catch (err) {
+      if (err?.name === 'AbortError') return { aborted: true };
+      return { error: err?.message || 'Error de red' };
+    } finally {
+      if (fetchController === controller) fetchController = null;
+    }
+
+    if (res.status === 429 || res.status === 403) {
+      return { blocked: true, status: res.status, retryAfter: res.headers?.get('retry-after') || '' };
+    }
+    if (!res.ok) return { httpError: true, status: res.status };
+
+    const finalUrl = res.url || parsedUrl.href;
+    try {
+      const resolvedFinal = new URL(finalUrl, location.href);
+      if (!/^https?:$/.test(resolvedFinal.protocol) || resolvedFinal.origin !== location.origin) {
+        return { crossOriginRedirect: true, status: res.status };
+      }
+    } catch {
+      return { crossOriginRedirect: true, status: res.status };
+    }
+
+    const buffer = await res.arrayBuffer();
+    const html = D.decodeHtmlBytes(buffer, res.headers?.get('content-type') || '');
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const c = resolve(group, doc, true);
+    const extracted = c ? extract(c, { inert: true, baseUrl: finalUrl }) : { cols: [], rows: [] };
+    if (extracted.rows.length === 0 && isChallengePage(doc)) {
+      return { blocked: true, challenge: true, status: res.status };
+    }
+    const nextEl = next ? findNext(next, doc, true) : null;
+    const nextHref = nextEl ? D.sameOriginHref(nextEl, finalUrl) : '';
+    return { ...extracted, nextHref, fetchedUrl: finalUrl, status: res.status };
+  }
+
   const handlers = {
     ping: () => true,
     detect: () => {
@@ -429,6 +528,8 @@
       return c ? extract(c) : { cols: [], rows: [] };
     },
     clear: () => {
+      fetchController?.abort();
+      fetchController = null;
       stopPick?.();
       highlight(null);
       return { ok: true };
@@ -439,6 +540,17 @@
       stopPick?.();
       return { ok: true };
     },
+    inspectNext: ({ next }) => {
+      const el = findNext(next);
+      if (!el || el.closest('[disabled], .disabled, [aria-disabled="true"]')) return { done: true, href: '' };
+      return { done: false, href: D.sameOriginHref(el, location.href), currentUrl: location.href };
+    },
+    abortFetch: () => {
+      fetchController?.abort();
+      fetchController = null;
+      return { ok: true };
+    },
+    fetchPage: fetchSameOriginPage,
     clickNext: ({ next }) => {
       const el = findNext(next);
       if (!el || el.closest('[disabled], .disabled, [aria-disabled="true"]')) return { done: true };
@@ -463,6 +575,12 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     const handler = handlers[msg?.type];
-    if (handler) reply(handler(msg));
+    if (!handler) return;
+    const out = handler(msg);
+    if (out && typeof out.then === 'function') {
+      out.then(reply, (err) => reply({ error: err?.message || 'Error inesperado' }));
+      return true;
+    }
+    reply(out);
   });
 })();

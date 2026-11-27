@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Precios por JS — Página 3</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+    .pager { margin-top: 14px; }
+    .disabled { opacity: 0.4; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <h1>Precios hidratados con JS — Página 3</h1>
+  <table>
+    <thead><tr><th>Producto</th><th>Precio</th><th>Estado</th></tr></thead>
+    <tbody>
+      <tr data-p="22.00" data-s="Disponible"><td class="prod">Producto C1</td><td class="price"></td><td class="stock"></td></tr>
+      <tr data-p="23.00" data-s="Disponible"><td class="prod">Producto C2</td><td class="price"></td><td class="stock"></td></tr>
+      <tr data-p="24.00" data-s="Disponible"><td class="prod">Producto C3</td><td class="price"></td><td class="stock"></td></tr>
+      <tr data-p="25.00" data-s="Disponible"><td class="prod">Producto C4</td><td class="price"></td><td class="stock"></td></tr>
+      <tr data-p="26.00" data-s="Disponible"><td class="prod">Producto C5</td><td class="price"></td><td class="stock"></td></tr>
+      <tr data-p="27.00" data-s="Disponible"><td class="prod">Producto C6</td><td class="price"></td><td class="stock"></td></tr>
+    </tbody>
+  </table>
+  <div class="pager"><span class="next-link disabled" aria-disabled="true">Siguiente</span></div>
+  <script>
+    for (const tr of document.querySelectorAll('tbody tr')) {
+      tr.querySelector('.price').textContent = '$' + tr.dataset.p;
+      tr.querySelector('.stock').textContent = tr.dataset.s;
+    }
+  </script>
+</body>
+</html>

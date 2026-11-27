@@ -9,7 +9,7 @@ Verificada el 14/11/2026 contra la documentación oficial de [Edge Add-ons](http
 
 | Qué | Dónde | Estado |
 |---|---|---|
-| Paquete | `dist/ChalaScrape-1.1.0.zip` | Listo (gratuita y 100 % local). |
+| Paquete | `dist/ChalaScrape-1.3.1.zip` | Listo (gratuita, procesamiento local y sin recopilación de datos). |
 | Capturas 1280×800 | `store/screenshots/01-…`, `02-…` | Listas (2 activas; regenerar sin insignias previas antes de publicar). |
 | Logo 300×300 (Edge) | `store/screenshots/logo-300x300.png` | Listo. |
 | Icono de tienda 128×128 (Chrome) | `store/screenshots/icono-tienda-128.png` | Listo. |

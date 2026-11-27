@@ -6,7 +6,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 | Carpeta | Qué es |
 |---|---|
-| `manifest.json`, `background.js` | Manifest V3 (`v1.3.0`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
+| `manifest.json`, `background.js` | Manifest V3 (`v1.3.1`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
 | `content/` | Detector robusto (`dom.js`, `detector.js`, `overlay.css`): respaldo estructural (Tailwind/hash), rejillas ARIA, Shadow DOM abierto, iframes del mismo origen, aviso de cross-origin y selección manual. |
 | `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), fusión y deduplicación (`merge.js`), paginación y resolución de frame (`paginate.js`), UI y diálogos (`ui.js`), limpieza de tipos (`types.js`), plantillas por sitio (`templates.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), orquestador (`app.js`) y licencias inactivas (`index.html`, `styles.css`, `license.js`). |
 | `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
@@ -17,7 +17,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `detector.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `verify_smoke.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `e2e-firefox.mjs`, `detector.test.mjs`, `paginate.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `verify_smoke.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
@@ -49,7 +49,7 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 ## Modo gratuito e interruptor de monetización
 
-- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx`, CSV, JSON y TSV) y **cero llamadas de red** desde la extensión.
+- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx`, CSV, JSON y TSV), sin recopilación de datos ni envío a servidores externos. Para paginar, ChalaScrape puede solicitar las páginas siguientes del mismo sitio que estás visitando, usando tu sesión del navegador; esas páginas se procesan localmente y ningún dato se envía a ChalaScrape ni a terceros.
 - El código de licencias/PayPal en `sidepanel/license.js` y `server/` se conserva intacto pero inactivo. Si en el futuro se habilita (`MONETIZATION_ENABLED = true`), reactiva los planes Free/Pro (tope `FREE_ROWS = 50` en CSV y licencia de pago único vía PayPal).
 
 ## Reactivar monetización
@@ -99,6 +99,9 @@ node test/scroll.test.mjs
 # Detector (clases no confiables, huella estructural, Shadow DOM)
 node test/detector.test.mjs
 
+# Paginación por fetch mismo origen, corte 429/403 y respaldo Firefox
+node test/paginate.test.mjs
+
 # Limpieza de tipos y formato z para Excel
 node test/types.test.mjs
 
@@ -108,8 +111,11 @@ node test/templates.test.mjs
 # Prueba de humo (Chrome headless vía CDP sobre test/smoke.html)
 node test/verify_smoke.mjs
 
-# Extensión real en un navegador con fixtures locales (opcional: --live para sitios externos)
+# Extensión real en Chromium con fixtures locales (opcional: --live para sitios externos)
 node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"
+
+# Extensión real en Mozilla Firefox (sobre dist/ChalaScrape-<versión>-firefox.zip vía Marionette)
+node test/e2e-firefox.mjs
 ```
 
 `test/smoke.html` prueba el detector y el panel con `chrome.*` simulado: puedes ejecutarla de forma desatendida con `node test/verify_smoke.mjs` (acepta la ruta al navegador como argumento opcional) o sirviendo la raíz por HTTP (`python -m http.server 8765`) y abriendo `/test/smoke.html`.

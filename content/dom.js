@@ -36,9 +36,36 @@
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
-  const abs = (url) => {
-    try { return new URL(url, location.href).href; } catch { return ''; }
+  const abs = (url, base = location.href) => {
+    try { return new URL(url, base).href; } catch { return ''; }
   };
+
+  // Estima visibilidad en un documento inerte (DOMParser sin layout) revisando atributos y estilos en línea.
+  function isInertVisible(el) {
+    if (!el || el.hidden) return false;
+    const style = el.getAttribute?.('style') || '';
+    if (/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(style)) return false;
+    return true;
+  }
+
+  // Devuelve una URL absoluta del mismo origen si el botón «Siguiente» es un enlace navegable distinto al actual.
+  function sameOriginHref(el, base = location.href) {
+    if (!el || el.closest?.('[disabled], .disabled, [aria-disabled="true"]')) return '';
+    const link = el.localName === 'a' ? el : el.closest?.('a[href]');
+    const raw = link?.getAttribute?.('href')?.trim() || '';
+    if (!raw || raw.startsWith('#') || /^(javascript|data|mailto|tel):/i.test(raw)) return '';
+    try {
+      const target = new URL(raw, base);
+      const current = new URL(base);
+      if (!/^https?:$/.test(target.protocol) || target.origin !== location.origin) return '';
+      target.hash = '';
+      current.hash = '';
+      if (target.href === current.href) return '';
+      return target.href;
+    } catch {
+      return '';
+    }
+  }
 
   // Determina si una clase CSS es efímera o puramente de estilo (hashes CSS-in-JS, CSS Modules o Tailwind).
   // Criterio: no confiable = vacía, <2 caracteres, prefijos hash (css-/sc-/jsx-...), hashes mixtos con
@@ -72,9 +99,10 @@
   }
 
   // Genera una huella estructural basada en la secuencia de etiquetas hijas visibles (desciende 1 wrapper si aplica).
-  function structKey(el) {
+  function structKey(el, inert = false) {
+    const isVis = inert ? isInertVisible : visible;
     const pickTags = (node) => [...node.children]
-      .filter((c) => !SKIP.has(c.localName) && visible(c))
+      .filter((c) => !SKIP.has(c.localName) && isVis(c))
       .slice(0, 12);
 
     let kids = pickTags(el);
@@ -175,16 +203,17 @@
   }
 
   // Extrae los nombres de columna desde las celdas role="columnheader" de una rejilla ARIA.
-  function ariaTableHeads(container) {
+  function ariaTableHeads(container, inert = false) {
+    const textOf = (node) => clean(inert ? node.textContent : node.innerText);
     const rows = ariaRows(container);
     const headRow = rows.find((r) => r.querySelector('[role="columnheader"]') && !r.querySelector(ARIA_CELL_SEL));
     if (headRow) {
-      return [...headRow.querySelectorAll('[role="columnheader"]')].map((c) => clean(c.innerText));
+      return [...headRow.querySelectorAll('[role="columnheader"]')].map(textOf);
     }
     const headers = [...container.querySelectorAll('[role="columnheader"]')].filter(
       (h) => h.closest('[role="table"], [role="grid"], [role="treegrid"]') === container
     );
-    return headers.map((c) => clean(c.innerText));
+    return headers.map(textOf);
   }
 
   // Cuenta iframes visibles de tamaño relevante pertenecientes a otro origen (inaccesibles bajo activeTab).
@@ -252,6 +281,42 @@
     return parts.join(' || ');
   }
 
+  // Decodifica bytes HTML detectando BOM, charset en Content-Type o <meta>, con respaldo UTF-8.
+  function decodeHtmlBytes(buffer, contentType = '') {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
+    if (!bytes.length) return '';
+
+    let charset = '';
+    if (bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) charset = 'utf-8';
+    else if (bytes[0] === 0xFF && bytes[1] === 0xFE) charset = 'utf-16le';
+    else if (bytes[0] === 0xFE && bytes[1] === 0xFF) charset = 'utf-16be';
+
+    if (!charset && contentType) {
+      const m = String(contentType).match(/charset\s*=\s*["']?([^"';\s]+)/i);
+      if (m) charset = m[1].trim();
+    }
+
+    if (!charset) {
+      let head = '';
+      try {
+        head = new TextDecoder('iso-8859-1').decode(bytes.subarray(0, 4096));
+      } catch {
+        for (let i = 0; i < Math.min(bytes.length, 4096); i++) head += String.fromCharCode(bytes[i]);
+      }
+      const m1 = head.match(/<meta\b[^>]*\bcharset\s*=\s*["']?([^"';\s/>]+)/i);
+      const m2 = head.match(/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-type["']?[^>]*\bcontent\s*=\s*["'][^"']*charset\s*=\s*([^"';\s]+)/i);
+      const m3 = head.match(/<meta\b[^>]*\bcontent\s*=\s*["'][^"']*charset\s*=\s*([^"';\s]+)[^>]*\bhttp-equiv\s*=\s*["']?content-type["']?/i);
+      charset = (m1?.[1] || m2?.[1] || m3?.[1] || '').trim();
+    }
+
+    const chosen = charset || 'utf-8';
+    try {
+      return new TextDecoder(chosen).decode(bytes);
+    } catch {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+  }
+
   window.__chalaScrapeDom = {
     SKIP,
     TABLE_PARTS,
@@ -260,7 +325,10 @@
     clean,
     classOf,
     visible,
+    isInertVisible,
     abs,
+    sameOriginHref,
+    decodeHtmlBytes,
     isUnreliableClass,
     reliableClass,
     seg,
