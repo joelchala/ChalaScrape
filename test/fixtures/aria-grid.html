@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture Rejilla ARIA — ChalaScrape</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; }
+    [role="grid"] { border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+    [role="row"] { display: grid; grid-template-columns: 100px 1fr 140px 100px; border-bottom: 1px solid #e2e8f0; }
+    [role="columnheader"] { background: #e2e8f0; font-weight: 700; padding: 8px; }
+    [role="rowheader"], [role="gridcell"] { padding: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Inventario ARIA</h1>
+  <div role="grid" aria-label="Inventario">
+    <div role="row">
+      <div role="columnheader">Código</div>
+      <div role="columnheader">Artículo</div>
+      <div role="columnheader">Categoría</div>
+      <div role="columnheader">Precio</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-01</div>
+      <div role="gridcell"><a href="/inv/1">Monitor 27"</a></div>
+      <div role="gridcell">Pantallas</div>
+      <div role="gridcell">$280</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-02</div>
+      <div role="gridcell"><a href="/inv/2">Teclado Mecánico</a></div>
+      <div role="gridcell">Periféricos</div>
+      <div role="gridcell">$95</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-03</div>
+      <div role="gridcell"><a href="/inv/3">Ratón Inalámbrico</a></div>
+      <div role="gridcell">Periféricos</div>
+      <div role="gridcell">$45</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-04</div>
+      <div role="gridcell"><a href="/inv/4">Base USB-C</a></div>
+      <div role="gridcell">Accesorios</div>
+      <div role="gridcell">$60</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-05</div>
+      <div role="gridcell"><a href="/inv/5">Audífonos Studio</a></div>
+      <div role="gridcell">Audio</div>
+      <div role="gridcell">$130</div>
+    </div>
+    <div role="row">
+      <div role="rowheader">INV-06</div>
+      <div role="gridcell"><a href="/inv/6">Cámara Web HD</a></div>
+      <div role="gridcell">Video</div>
+      <div role="gridcell">$75</div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Tabla paginada en iframe</title>
+  <style>
+    body { font-family: sans-serif; margin: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    .pager { display: flex; gap: 12px; align-items: center; }
+    .disabled { opacity: 0.4; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <table id="iframe-paged-tbl">
+    <thead>
+      <tr><th>Código</th><th>Producto</th><th>Precio</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="pager" id="pager"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const page = Math.max(1, Math.min(3, Number(params.get('page') || 1)));
+    const tbody = document.getElementById('rows');
+    for (let i = 1; i <= 8; i++) {
+      const n = (page - 1) * 8 + i;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>P${page}-${i}</td><td>Artículo ${n}</td><td>$${10 + n}</td>`;
+      tbody.appendChild(tr);
+    }
+    const pager = document.getElementById('pager');
+    const label = document.createElement('span');
+    label.textContent = `Página ${page} de 3`;
+    pager.appendChild(label);
+    if (page < 3) {
+      const a = document.createElement('a');
+      a.className = 'next-page';
+      a.href = `?page=${page + 1}`;
+      a.textContent = 'Siguiente';
+      pager.appendChild(a);
+    } else {
+      const span = document.createElement('span');
+      span.className = 'next-page disabled';
+      span.setAttribute('aria-disabled', 'true');
+      span.textContent = 'Siguiente';
+      pager.appendChild(span);
+    }
+  </script>
+</body>
+</html>

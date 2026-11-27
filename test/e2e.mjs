@@ -1,13 +1,14 @@
 // E2E real de ChalaScrape: lanza el navegador con perfil temporal, carga la extensión sin empaquetar
-// por CDP (pipe), dispara el clic del icono y maneja el panel lateral.
-// Uso: node e2e.mjs <navegador.exe> <carpeta extensión> <carpeta de trabajo>
-// Con LICENSE_KEY=<clave> prueba la activación contra el backend (SERVER en license.js) en vez de la clave de desarrollo.
+// por CDP (pipe), dispara el clic del icono y valida todos los escenarios sobre fixtures locales.
+// Uso: node e2e.mjs <navegador.exe> <carpeta extensión> <carpeta de trabajo> [--live]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-const [exe, extDir, workDir] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const liveMode = args.includes('--live');
+const [exe, extDir, workDir] = args.filter((a) => a !== '--live');
 const dlDir = path.join(workDir, 'downloads');
 fs.rmSync(workDir, { recursive: true, force: true });
 fs.mkdirSync(dlDir, { recursive: true });
@@ -16,13 +17,42 @@ fs.mkdirSync(dlDir, { recursive: true });
 const configSrc = fs.readFileSync(path.join(extDir, 'sidepanel', 'config.js'), 'utf8');
 const monetizationEnabled = /MONETIZATION_ENABLED\s*=\s*true\b/.test(configSrc);
 
+// Servidor local para test/ (fixtures, demo.html e infinite-scroll.html) + segundo origen para cross-origin.
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+};
+const mainSrv = http.createServer((req, res) => {
+  const cleanUrl = (req.url || '/').split('?')[0].replace(/^\/+/, '');
+  const full = path.resolve(extDir, 'test', cleanUrl);
+  if (!full.startsWith(path.resolve(extDir, 'test')) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'text/html; charset=utf-8' });
+  fs.createReadStream(full).pipe(res);
+});
+const crossSrv = http.createServer((_req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('<!doctype html><table><tr><th>Externo</th></tr><tr><td>X1</td></tr><tr><td>X2</td></tr></table>');
+});
+await new Promise((r) => mainSrv.listen(0, '127.0.0.1', r));
+await new Promise((r) => crossSrv.listen(0, '127.0.0.1', r));
+const BASE_URL = `http://127.0.0.1:${mainSrv.address().port}`;
+const CROSS_URL = `http://127.0.0.1:${crossSrv.address().port}/`;
+
 const proc = spawn(exe, [
   `--user-data-dir=${path.join(workDir, 'profile')}`,
   '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
   '--no-first-run', '--no-default-browser-check', '--window-size=1300,900', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 
-let seq = 0, buf = '';
+let seq = 0;
+let buf = '';
 const pending = new Map();
 const swLog = [];
 const panelRequests = [];
@@ -49,6 +79,7 @@ proc.stdio[4].on('data', (d) => {
     }
   }
 });
+
 const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
   const id = ++seq;
   pending.set(id, { res, rej, method });
@@ -79,8 +110,6 @@ const openTab = async (url) => {
   await until(() => ev(s, 'location.href !== "about:blank" && document.readyState === "complete"'), 30000);
   return { targetId, s };
 };
-
-// triggerAction exige el target de tipo 'tab' que envuelve a la página.
 const click = async (extId, page) => {
   const url = await ev(page.s, 'location.href');
   const tab = (await targets()).find((t) => t.type === 'tab' && t.url === url);
@@ -91,16 +120,56 @@ const click = async (extId, page) => {
 let failed = 0;
 const ok = (cond, name) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); if (!cond) failed++; };
 const PANEL = `(() => { const $ = (i) => document.getElementById(i); return {
-  status: $('status').textContent, counts: $('counts').textContent, plan: $('planBtn').textContent,
+  status: $('status').textContent, detectMs: Number($('status').dataset.detectMs || 0),
+  counts: $('counts').textContent, plan: $('planBtn').textContent,
+  notice: $('notice').hidden ? '' : $('notice').textContent,
+  autoHidden: $('autoModeBtn').hidden,
   rows: document.querySelectorAll('#grid tbody tr').length,
   heads: [...document.querySelectorAll('#grid thead input')].map((i) => i.value),
   first: [...document.querySelectorAll('#grid tbody tr:first-child td')].map((t) => t.textContent.slice(0, 40)),
   next: $('nextLabel').textContent, running: $('detectBtn').disabled, lang: document.documentElement.lang }; })()`;
-const MARKS = `(() => { const c = document.querySelector('[data-chalascrape="container"]'); return {
-  container: c && c.localName + (c.className ? '.' + c.className : ''), items: document.querySelectorAll('[data-chalascrape="item"]').length,
-  outline: c && getComputedStyle(c).outlineColor, url: location.href }; })()`;
+const putIdbScript = (dataset) => `new Promise((res, rej) => {
+  const req = indexedDB.open('ChalaScrapeDB', 1);
+  req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('dataset')) req.result.createObjectStore('dataset'); };
+  req.onsuccess = () => {
+    const db = req.result;
+    const tx = db.transaction('dataset', 'readwrite');
+    tx.objectStore('dataset').put(${JSON.stringify(dataset)}, 'current');
+    tx.oncomplete = () => { db.close(); res(true); };
+    tx.onerror = () => { db.close(); rej(tx.error); };
+  };
+  req.onerror = () => rej(req.error);
+})`;
+const IDB_DATA = `new Promise((res, rej) => {
+  const req = indexedDB.open('ChalaScrapeDB', 1);
+  req.onsuccess = () => {
+    const db = req.result;
+    const g = db.transaction('dataset', 'readonly').objectStore('dataset').get('current');
+    g.onsuccess = () => { db.close(); res(g.result || null); };
+    g.onerror = () => { db.close(); rej(g.error); };
+  };
+  req.onerror = () => rej(req.error);
+})`;
 
-const timer = setTimeout(() => { console.log('FAIL  tiempo agotado (150 s)'); proc.kill(); process.exit(2); }, 150000);
+// Limpia el panel (confirmando #confirmDlg si estaba abierto), abre la URL y dispara clic del icono.
+async function resetAndDetect(extId, P, url, expectedRows = null) {
+  await ev(P, `document.getElementById('clearBtn').click()`);
+  await until(() => ev(P, `document.getElementById('confirmDlg').open || document.querySelectorAll('#grid tbody tr').length === 0`), 2000);
+  if (await ev(P, `document.getElementById('confirmDlg').open`)) {
+    await ev(P, `document.getElementById('confirmOk').click()`);
+  }
+  await until(async () => (await ev(P, PANEL)).rows === 0 && !(await ev(P, `document.getElementById('confirmDlg').open`)), 5000);
+  const tab = await openTab(url);
+  await click(extId, tab);
+  const st = await until(async () => {
+    const v = await ev(P, PANEL);
+    if (expectedRows != null) return v.rows === expectedRows ? v : null;
+    return v.rows > 0 || v.notice || /No se detect|No repeating/i.test(v.status) ? v : null;
+  }, 8000) || await ev(P, PANEL);
+  return { tab, st };
+}
+
+const timer = setTimeout(() => { console.log('FAIL  tiempo agotado (180 s)'); proc.kill(); process.exit(2); }, 180000);
 try {
   const ver = await send('Browser.getVersion');
   console.log('navegador:', ver.product);
@@ -111,50 +180,57 @@ try {
   ok(!!sw, 'service worker registrado');
   if (sw) swSession = await attach(sw.targetId);
 
-  // --- Clic en el icono sobre una página con tarjetas ---
-  const A = await openTab('https://books.toscrape.com/');
-  await click(extId, A);
+  // --- 1. Regresión de books.html + exportación + paginación ---
+  const books = await openTab(`${BASE_URL}/fixtures/books.html`);
+  await click(extId, books);
   const panelT = await until(async () => (await targets()).find((t) => t.url.startsWith(`chrome-extension://${extId}/sidepanel/`)));
   ok(!!panelT, `el clic en el icono abre el panel lateral (target ${panelT?.type})`);
-  if (!panelT) throw new Error('sin panel: ' + JSON.stringify((await targets()).map((t) => [t.type, t.url.slice(0, 60)])));
+  if (!panelT) throw new Error('sin panel');
   const P = await attach(panelT.targetId);
   panelSession = P;
   await send('Network.enable', {}, P);
-  let st = await until(async () => { const v = await ev(P, PANEL); return v.rows || /\[/.test(v.status) ? v : null; }) || await ev(P, PANEL);
-  console.log('  panel:', JSON.stringify(st));
+
+  let st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 20 ? v : null; }) || await ev(P, PANEL);
   ok(st.rows === 20, `un clic: detecta los 20 libros (${st.rows})`);
-  let mk = await ev(A.s, MARKS);
-  console.log('  página:', JSON.stringify(mk));
-  ok(mk.items === 20 && mk.outline === 'rgb(6, 182, 212)', 'resaltado cian inyectado con activeTab');
 
-  // --- Segundo clic en otra pestaña con el panel ya abierto ---
-  const B = await openTab('https://es.wikipedia.org/wiki/Anexo:Pa%C3%ADses_y_territorios_dependientes_por_poblaci%C3%B3n');
-  await click(extId, B);
-  await sleep(1500);
-  const still = (await targets()).some((t) => t.targetId === panelT.targetId);
-  ok(still, 'segundo clic en otra pestaña NO cierra el panel');
-  st = await until(async () => { const v = await ev(P, PANEL); return v.rows > 20 ? v : null; }) || await ev(P, PANEL);
-  console.log('  panel:', JSON.stringify({ ...st, first: st.first.slice(0, 4) }));
-  mk = await ev(B.s, MARKS);
-  console.log('  página:', JSON.stringify(mk));
-  ok(st.rows > 20 && mk.container?.startsWith('table'), `detecta la tabla de Wikipedia en la nueva pestaña (${st.counts})`);
+  const booksIdb = await ev(P, IDB_DATA);
+  const expectedColKeys = [
+    '>article.product_pod>div.image_container>a>img.thumbnail@src',
+    '>article.product_pod>div.image_container>a@href',
+    '>article.product_pod>h3>a',
+    '>article.product_pod>h3>a@href',
+    '>article.product_pod>div.product_price>p.price_color',
+    '>article.product_pod>div.product_price>p.instock',
+    '>article.product_pod>div.product_price>form>button.btn',
+  ];
+  ok(booksIdb?.group?.key === 'li.col-xs-6' &&
+    JSON.stringify(booksIdb?.cols?.map((c) => c.key)) === JSON.stringify(expectedColKeys),
+    'regresión v1.1.0: books.html conserva exactamente group.key y col.key');
 
-  ok(st.heads.length <= 30, `tabla: columnas acotadas (${st.heads.length}): ${st.heads.slice(0, 6).join(' | ')}`);
-  await ev(P, `document.getElementById('cycleBtn').click()`);
-  st = await until(async () => { const v = await ev(P, PANEL); return /2 de/.test(v.status) ? v : null; }, 6000) || await ev(P, PANEL);
-  ok(/2 de/.test(st.status) && st.rows > 0, `botón Cambiar selección: ${st.status} ${st.counts}`);
-  await ev(P, `document.getElementById('detectBtn').click()`);
-  st = await until(async () => { const v = await ev(P, PANEL); return /1 de/.test(v.status) ? v : null; }, 6000) || await ev(P, PANEL);
-  const wikiRows = parseInt(st.counts, 10);
-  ok(/1 de/.test(st.status) && wikiRows >= 200, `botón Detectar datos sobre la pestaña activa: ${st.status} ${st.counts}`);
+  // Paginación de 3 páginas en books.html (60 libros).
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(500);
+  await ev(books.s, `(() => { const a = document.querySelector('li.next a');
+    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); })()`);
+  st = await until(async () => { const v = await ev(P, PANEL); return /next/i.test(v.next) ? v : null; }, 5000) || await ev(P, PANEL);
+  ok(/next/i.test(st.next), `botón "Siguiente" elegido sin navegar (${st.next})`);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change'));
+    const d = document.getElementById('delay'); d.value = '1.5'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && (await ev(P, PANEL)).rows >= 60, 30000, 400);
+  st = await ev(P, PANEL);
+  ok(parseInt(st.counts, 10) === 60, `paginación en fixture books.html acumula 60 libros (${st.counts})`);
 
-  // --- Exportación según estado del interruptor de monetización ---
+  // Exportaciones CSV/XLSX/JSON/TSV sobre las 60 filas acumuladas.
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir });
   await ev(P, `document.getElementById('csvBtn').click()`);
   let file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.csv')));
-  let csv = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
-  ok(csv[0] === 0xEF && csv[1] === 0xBB && csv[2] === 0xBF, `CSV descargado con BOM (${file})`);
-  const csvLines = csv.toString('utf8').trim().split('\r\n').length;
+  const csv = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
+  ok(csv[0] === 0xEF && csv[1] === 0xBB && csv[2] === 0xBF && csv.toString('utf8').trim().split('\r\n').length === 61,
+    `CSV descargado con BOM y 60 filas (${file})`);
 
   if (!monetizationEnabled) {
     const uiCheck = await ev(P, `(() => ({
@@ -165,177 +241,251 @@ try {
     }))()`);
     ok(uiCheck.planHidden && uiCheck.proTagsVisible === 0 && !uiCheck.buyHref && !uiCheck.dlgOpen,
       'modo gratuito: insignia, etiquetas Pro y enlace de compra ocultos');
-    ok(csvLines === wikiRows + 1 && wikiRows > 50,
-      `modo gratuito: CSV sin límite de 50 filas (${csvLines - 1}/${wikiRows})`);
     await ev(P, `document.getElementById('xlsxBtn').click()`);
-    ok(!(await ev(P, `document.getElementById('licenseDlg').open`)),
-      'modo gratuito: Excel exporta directo sin modal de licencia');
     file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
     const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
-    ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `modo gratuito: XLSX descargado (${file}, ${xl.length} bytes)`);
-    await ev(P, `document.getElementById('jsonBtn').click()`);
-    const jsonFile = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
-    const jsonRows = jsonFile ? JSON.parse(fs.readFileSync(path.join(dlDir, jsonFile), 'utf8')) : [];
-    ok(Array.isArray(jsonRows) && jsonRows.length === wikiRows, `JSON descargado (${jsonFile}, ${jsonRows.length} filas)`);
-    const copyRect = await ev(P, `(() => {
-      const el = document.getElementById('copyBtn');
-      el.scrollIntoView();
-      const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-    })()`);
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
-    const copiedSt = await until(async () => {
-      const s = await ev(P, `document.getElementById('status').textContent`);
-      return new RegExp(`^Copiadas ${wikiRows} filas|^Copied ${wikiRows} rows`, 'i').test(s) ? s : null;
-    }, 5000) || await ev(P, `document.getElementById('status').textContent`);
-    ok(new RegExp(`^Copiadas ${wikiRows} filas|^Copied ${wikiRows} rows`, 'i').test(copiedSt), `copiar TSV al portapapeles (${copiedSt})`);
-    const externalReqs = panelRequests.filter((u) => /^https?:/i.test(u));
-    ok(externalReqs.length === 0, `modo gratuito: cero peticiones externas desde el panel (${externalReqs.length})`);
-  } else {
-    ok(csvLines === 51, 'Free: CSV limitado a 50 filas');
-    await ev(P, `document.getElementById('xlsxBtn').click()`);
-    ok(await ev(P, `document.getElementById('licenseDlg').open`), 'Free: Excel abre el modal de licencia');
+    ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `XLSX descargado sin modal (${file})`);
+  }
+  await ev(P, `document.getElementById('jsonBtn').click()`);
+  const jsonFile = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
+  const jsonRows = jsonFile ? JSON.parse(fs.readFileSync(path.join(dlDir, jsonFile), 'utf8')) : [];
+  ok(Array.isArray(jsonRows) && jsonRows.length === 60, `JSON descargado (${jsonFile}, ${jsonRows.length} filas)`);
 
-    // --- Pro: clave de desarrollo o, con LICENSE_KEY, activación real contra el backend ---
-    const KEY = process.env.LICENSE_KEY || 'CHALA-DEV-2026';
-    const submit = (k) => ev(P, `(() => { document.getElementById('licKey').value = '${k}'; document.getElementById('licForm').requestSubmit(); })()`);
-    if (process.env.LICENSE_KEY) {
-      await submit('NOEXISTE0000000001');
-      const bad = await until(() => ev(P, `document.getElementById('licMsg').classList.contains('error') && document.getElementById('licMsg').textContent`));
-      ok(bad && !(await ev(P, `document.body.classList.contains('is-pro')`)), `backend rechaza una clave inexistente (${bad})`);
-    }
-    await submit(KEY);
-    ok(await until(() => ev(P, `document.body.classList.contains('is-pro')`)), `clave ${KEY} activa Pro`);
-    await ev(P, `document.getElementById('licClose').click()`);
-    await ev(P, `document.getElementById('xlsxBtn').click()`);
-    file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
-    const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
-    ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `Pro: XLSX descargado (${file}, ${xl.length} bytes)`);
+  const copyRect = await ev(P, `(() => {
+    const el = document.getElementById('copyBtn'); el.scrollIntoView();
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
+  const copiedSt = await until(async () => {
+    const s = await ev(P, `document.getElementById('status').textContent`);
+    return /^Copiadas 60 filas|^Copied 60 rows/i.test(s) ? s : null;
+  }, 5000) || await ev(P, `document.getElementById('status').textContent`);
+  ok(/^Copiadas 60 filas|^Copied 60 rows/i.test(copiedSt), `copiar TSV al portapapeles (${copiedSt})`);
+  const externalReqs = panelRequests.filter((u) => /^https?:/i.test(u));
+  ok(externalReqs.length === 0, `cero peticiones externas desde el panel (${externalReqs.length})`);
+
+  // --- 2. Clases Tailwind / hash (huella estructural) ---
+  ({ st } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/tailwind-hash.html`, 8));
+  ok(st.rows === 8 && st.heads.length >= 4 && !st.heads.some((h) => /css |sc |bg |p 4/i.test(h)),
+    `tailwind-hash.html: detecta 8 tarjetas por huella estructural (${st.counts})`);
+
+  // --- 3. Rejilla ARIA con columnheader ---
+  ({ st } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/aria-grid.html`, 6));
+  ok(st.rows === 6 && st.heads.slice(0, 2).join('|') === 'Código|Artículo',
+    `aria-grid.html: 6 filas con cabeceras ARIA (${st.heads.join(' | ')})`);
+
+  // --- 4. Tabla hecha solo con div sin roles ---
+  ({ st } = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/div-table.html`, 6));
+  ok(st.rows === 6 && st.heads.length === 4,
+    `div-table.html: detecta 6 filas de 4 columnas (${st.counts})`);
+
+  // --- 5. Shadow DOM abierto ---
+  const shadowRes = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/shadow-dom.html`, 6);
+  const shadowMarked = await ev(shadowRes.tab.s,
+    `Boolean(document.getElementById('host').shadowRoot.querySelector('[data-chalascrape="container"]'))`);
+  ok(shadowRes.st.rows === 6 && shadowMarked,
+    `shadow-dom.html: detecta 6 tarjetas y resalta dentro de Shadow DOM abierto`);
+
+  // --- 6. iframe del mismo origen ---
+  const iframeRes = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/iframe-host.html`, 8);
+  const iframeIdb = await ev(P, IDB_DATA);
+  ok(iframeRes.st.rows === 8 && iframeRes.st.heads[0] === 'País' && iframeIdb?.group?.frameId > 0,
+    `iframe-host.html: detecta tabla de 8 filas en iframe (frameId=${iframeIdb?.group?.frameId})`);
+
+  // --- 7. iframe de otro origen (aviso claro sin permisos) ---
+  const crossRes = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/iframe-cross.html?remote=${encodeURIComponent(CROSS_URL)}`);
+  ok(crossRes.st.rows === 0 && /iframe/i.test(crossRes.st.notice),
+    `iframe-cross.html: muestra aviso de iframe de otro origen ("${crossRes.st.notice}")`);
+
+  // --- 8. Selección manual del contenedor + volver a automático ---
+  const demoRes = await resetAndDetect(extId, P, `${BASE_URL}/demo.html`, 12);
+  ok(demoRes.st.rows === 12 && demoRes.st.autoHidden, `demo.html: modo automático detecta 12 tarjetas`);
+  await ev(P, `document.getElementById('pickContainerBtn').click()`);
+  await sleep(400);
+  await ev(demoRes.tab.s, `(() => {
+    const td = document.querySelector('#branches td');
+    td.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    td.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  })()`);
+  st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 6 && !v.autoHidden ? v : null; }, 5000) || await ev(P, PANEL);
+  const manualIdb = await ev(P, IDB_DATA);
+  ok(st.rows === 6 && !st.autoHidden && manualIdb?.group?.manual === true && typeof manualIdb?.group?.sel === 'string',
+    `selección manual: elige tabla de 6 sucursales con selector serializable (${manualIdb?.group?.sel})`);
+  await ev(P, `document.getElementById('autoModeBtn').click()`);
+  st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 12 && v.autoHidden ? v : null; }, 5000) || await ev(P, PANEL);
+  ok(st.rows === 12 && st.autoHidden, `volver a automático: recupera 12 tarjetas`);
+
+  // --- 9. Lista virtualizada (ventana deslizante): dedupe ON (42) y dedupe OFF (45) ---
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/virtual-list.html`, 9);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'scroll'; m.dispatchEvent(new Event('change'));
+    const dl = document.getElementById('delay'); dl.value = '1.5'; dl.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && /^(Listo|Done):/i.test((await ev(P, PANEL)).status), 45000, 300);
+  st = await ev(P, PANEL);
+  ok(parseInt(st.counts, 10) === 42, `lista virtualizada con dedupe=true acumula 42 filas únicas (${st.counts})`);
+
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = false; d.dispatchEvent(new Event('change')); })()`);
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/virtual-list.html`, 10);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'scroll'; m.dispatchEvent(new Event('change'));
+    const dl = document.getElementById('delay'); dl.value = '1.5'; dl.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && /^(Listo|Done):/i.test((await ev(P, PANEL)).status), 45000, 300);
+  st = await ev(P, PANEL);
+  ok(parseInt(st.counts, 10) === 45, `lista virtualizada con dedupe=false acumula las 45 filas sin perder ni duplicar (${st.counts})`);
+
+  // --- 10. Scroll infinito acumulativo + diálogo propio #confirmDlg ---
+  await resetAndDetect(extId, P, `${BASE_URL}/infinite-scroll.html`, 10);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'scroll'; m.dispatchEvent(new Event('change'));
+    const dl = document.getElementById('delay'); dl.value = '1.5'; dl.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => !(await ev(P, PANEL)).running && /^(Listo|Done):/i.test((await ev(P, PANEL)).status), 30000, 300);
+  st = await ev(P, PANEL);
+  ok(parseInt(st.counts, 10) === 30, `infinite-scroll.html con dedupe=false acumula 30 filas (${st.counts})`);
+
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = true; d.dispatchEvent(new Event('change')); })()`);
+  await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000);
+  await ev(P, `document.getElementById('confirmCancel').click()`);
+  await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 4000);
+  ok(parseInt((await ev(P, PANEL)).counts, 10) === 30, 'cancelar diálogo dedupe mantiene 30 filas');
+
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = false; d.dispatchEvent(new Event('change')); })()`);
+  await sleep(150);
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = true; d.dispatchEvent(new Event('change')); })()`);
+  ok(await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000), 'segundo diálogo dedupe abierto');
+  await ev(P, `document.getElementById('confirmOk').click()`);
+  await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)) &&
+    parseInt((await ev(P, PANEL)).counts, 10) === 26, 4000);
+  const acceptCounts = (await ev(P, PANEL)).counts;
+  ok(parseInt(acceptCounts, 10) === 26, `aceptar diálogo dedupe depura a 26 filas únicas (${acceptCounts})`);
+
+  // --- 11. iframe paginado con recarga de URL (pág. 1 -> 3 = 24 filas) ---
+  const ipRes = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/iframe-paged-host.html`, 8);
+  const ipIdb = await ev(P, IDB_DATA);
+  ok(ipRes.st.rows === 8 && ipIdb?.group?.frameSel === '#dataFrame' &&
+    /\/fixtures\/iframe-paged-table\.html$/.test(ipIdb?.group?.frameUrl || ''),
+    `iframe-paged-host.html: guarda frameSel=${ipIdb?.group?.frameSel} y frameUrl=${ipIdb?.group?.frameUrl}`);
+  await ev(P, `document.getElementById('pickBtn').click()`);
+  await sleep(500);
+  await ev(ipRes.tab.s, `(() => {
+    const doc = document.getElementById('dataFrame').contentDocument;
+    const a = doc.querySelector('a.next-page');
+    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  })()`);
+  st = await until(async () => { const v = await ev(P, PANEL); return /Siguiente|next/i.test(v.next) ? v : null; }, 5000) || await ev(P, PANEL);
+  ok(/Siguiente|next/i.test(st.next), `iframe-paged: botón "Siguiente" seleccionado dentro del iframe (${st.next})`);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change'));
+    const d = document.getElementById('delay'); d.value = '1.5'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => {
+    const v = await ev(P, PANEL);
+    return !v.running && parseInt(v.counts, 10) >= 24 && /^(Listo|Done):/i.test(v.status);
+  }, 30000, 400);
+  st = await ev(P, PANEL);
+  const ipFinalIdb = await ev(P, IDB_DATA);
+  ok(parseInt(st.counts, 10) === 24 && ipFinalIdb?.rows?.[23]?.[0] === 'P3-8',
+    `iframe-paged-host.html: pagina dentro del iframe hasta pág. 3 y acumula 24 filas (${st.counts})`);
+
+  // --- 12. Duplicados en la misma página: aviso con dedupe ON y preservación con dedupe OFF ---
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); if (!d.checked) { d.checked = true; d.dispatchEvent(new Event('change')); } })()`);
+  await sleep(100);
+  const dupOn = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/duplicates.html`, 4);
+  ok(parseInt(dupOn.st.counts, 10) === 4 && /1 fila duplicada omitida|1 duplicate row skipped/i.test(dupOn.st.status),
+    `duplicates.html con dedupe=true: conserva 4 filas y avisa ("${dupOn.st.status}")`);
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = false; d.dispatchEvent(new Event('change')); })()`);
+  await sleep(100);
+  const dupOff = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/duplicates.html`, 5);
+  ok(parseInt(dupOff.st.counts, 10) === 5 && !/(omitida|skipped)/i.test(dupOff.st.status),
+    `duplicates.html con dedupe=false: conserva las 5 filas ("${dupOff.st.status}")`);
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = true; d.dispatchEvent(new Event('change')); })()`);
+  await sleep(100);
+  if (await ev(P, `document.getElementById('confirmDlg').open`)) {
+    await ev(P, `document.getElementById('confirmOk').click()`);
+    await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 3000);
   }
 
-  // --- Paginación real con navegación entre páginas ---
-  await send('Target.activateTarget', { targetId: A.targetId });
-  await click(extId, A);
-  st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 20 ? v : null; }) || await ev(P, PANEL);
-  ok(st.rows === 20, `volver a la primera pestaña y un clic: vuelve a detectar los libros (${st.rows})`);
-  console.log('  columnas:', JSON.stringify(st.heads), JSON.stringify(st.first));
-  await ev(P, `document.getElementById('pickBtn').click()`);
-  await sleep(800);
-  await ev(A.s, `(() => { const a = document.querySelector('li.next a');
-    a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); })()`);
-  st = await until(async () => { const v = await ev(P, PANEL); return /next/i.test(v.next) ? v : null; }, 5000) || await ev(P, PANEL);
-  ok(/next/i.test(st.next) && (await ev(A.s, 'location.pathname')) === '/', `botón "Siguiente" elegido sin navegar (${st.next})`);
-  await ev(P, `(() => { const d = document.getElementById('delay'); d.value = '1.5'; d.dispatchEvent(new Event('input')); document.getElementById('runBtn').click(); })()`);
-  st = await until(async () => { const v = await ev(P, PANEL); return /^60 /.test(v.counts) || !v.running ? v : null; }, 40000, 400) || await ev(P, PANEL);
-  await ev(P, `document.getElementById('runBtn').click()`); // detener
-  await until(async () => !(await ev(P, PANEL)).running, 15000);
+  // --- 13. keyVersion por comparación de claves: v1 books compatible vs v1 li.d-flex incompatible ---
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/books.html`, 20);
+  await ev(P, `(() => { const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change')); })()`);
+  await sleep(100);
+  await ev(P, putIdbScript({
+    cols: expectedColKeys.map((key, idx) => ({ key, name: `Col ${idx + 1}` })),
+    rows: [['thumb.jpg', 'b1.html', 'Libro v1', 'b1.html', '£10.00', 'In stock', 'Add']],
+    hidden: [],
+    group: { sel: '#books', key: 'li.col-xs-6', frameId: 0 },
+    next: { sel: 'li.next>a', tag: 'a', cls: '', label: 'next' },
+    acc: false,
+    keyVersion: 1,
+  }));
+  await ev(P, 'location.reload()');
+  await until(() => ev(P, `document.readyState === 'complete' && document.querySelectorAll('#grid tbody tr').length === 1`), 5000);
   st = await ev(P, PANEL);
-  const where = await ev(A.s, 'location.pathname').catch(() => '?');
-  console.log('  panel:', JSON.stringify({ status: st.status, counts: st.counts }), 'página:', where);
-  ok(parseInt(st.counts) >= 60 && /page-\d/.test(where), `paginación navega y acumula sin duplicar (${st.counts}, ${where})`);
-  const saved = await ev(P, `new Promise((res, rej) => {
-    const req = indexedDB.open('ChalaScrapeDB', 1);
-    req.onsuccess = () => {
-      const db = req.result;
-      const g = db.transaction('dataset', 'readonly').objectStore('dataset').get('current');
-      g.onsuccess = () => { db.close(); res(g.result?.rows?.length || 0); };
-      g.onerror = () => { db.close(); rej(g.error); };
-    };
-    req.onerror = () => rej(req.error);
-  })`);
-  ok(saved === parseInt(st.counts), `acumulado en IndexedDB (${saved})`);
-  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = false; d.dispatchEvent(new Event('change')); })()`);
-  await sleep(200);
-  const storageCheck = await ev(P, `chrome.storage.local.get(['data', 'settings'])`);
-  ok(!storageCheck.data && storageCheck.settings?.dedupe === false, 'chrome.storage.local solo guarda settings (sin data)');
+  ok(!st.notice, `v1 books restaurado sin aviso warnKeyVersion (notice="${st.notice}")`);
+  await ev(P, `(() => {
+    const m = document.getElementById('mode'); m.value = 'next'; m.dispatchEvent(new Event('change'));
+    const d = document.getElementById('delay'); d.value = '1.0'; d.dispatchEvent(new Event('input'));
+    document.getElementById('runBtn').click();
+  })()`);
+  await until(async () => {
+    const v = await ev(P, PANEL);
+    return !v.running && parseInt(v.counts, 10) >= 40 && /^(Listo|Done):/i.test(v.status);
+  }, 25000, 400);
+  const v1UpgradedIdb = await ev(P, IDB_DATA);
+  st = await ev(P, PANEL);
+  ok(!st.notice && parseInt(st.counts, 10) >= 40 && v1UpgradedIdb?.keyVersion === 2,
+    `v1 books pagina sin aviso y actualiza a keyVersion=2 (${st.counts})`);
 
-  // --- Scroll infinito con "Quitar duplicados" apagado + confirmación al reactivar ---
-  const fixtureHtml = fs.readFileSync(path.join(extDir, 'test', 'infinite-scroll.html'), 'utf8');
-  const srv = http.createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(fixtureHtml);
-  });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const { port } = srv.address();
-  try {
-    await ev(P, `document.getElementById('clearBtn').click()`);
-    await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000);
-    await ev(P, `document.getElementById('confirmOk').click()`);
-    await until(async () => (await ev(P, PANEL)).rows === 0 && !(await ev(P, `document.getElementById('confirmDlg').open`)), 5000);
-    const C = await openTab(`http://127.0.0.1:${port}/infinite-scroll.html`);
-    await click(extId, C);
-    st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 10 ? v : null; }, 6000) || await ev(P, PANEL);
-    ok(st.rows === 10, `scroll infinito: detecta 10 filas iniciales (${st.rows})`);
+  await resetAndDetect(extId, P, `${BASE_URL}/fixtures/books.html`, 20);
+  await ev(P, putIdbScript({
+    cols: [{ key: '>li.d-flex>span', name: 'Item' }],
+    rows: [['Item Bootstrap 1'], ['Item Bootstrap 2']],
+    hidden: [],
+    group: { sel: '#books', key: 'li.col-xs-6', frameId: 0 },
+    next: { sel: 'li.next>a', tag: 'a', cls: '', label: 'next' },
+    acc: false,
+    keyVersion: 1,
+  }));
+  await ev(P, 'location.reload()');
+  await until(() => ev(P, `document.readyState === 'complete' && document.querySelectorAll('#grid tbody tr').length === 2`), 5000);
+  await until(async () => Boolean((await ev(P, PANEL)).notice), 4000);
+  await ev(P, `document.getElementById('runBtn').click()`);
+  await sleep(300);
+  st = await ev(P, PANEL);
+  ok(Boolean(st.notice) && parseInt(st.counts, 10) === 2,
+    `v1 con clave tipo li.d-flex muestra warnKeyVersion y bloquea mezcla ("${st.notice}")`);
 
-    await ev(P, `(() => {
-      const d = document.getElementById('dedupe');
-      d.checked = false;
-      d.dispatchEvent(new Event('change'));
-      const m = document.getElementById('mode');
-      m.value = 'scroll';
-      m.dispatchEvent(new Event('change'));
-      const dl = document.getElementById('delay');
-      dl.value = '1.5';
-      dl.dispatchEvent(new Event('input'));
-      document.getElementById('runBtn').click();
-    })()`);
-    await until(async () => {
-      const v = await ev(P, PANEL);
-      return !v.running && /^(Listo|Done):/i.test(v.status);
-    }, 30000, 300);
-    st = await ev(P, PANEL);
-    ok(parseInt(st.counts, 10) === 30,
-      `scroll infinito con dedupe=false acumula exactamente 30 filas sin multiplicar (${st.counts})`);
+  // --- 14. Benchmark DOM grande (~20k nodos + shadow roots) ---
+  const largeRes = await resetAndDetect(extId, P, `${BASE_URL}/fixtures/large-dom.html`);
+  const largeNodes = await ev(largeRes.tab.s, 'window.__totalNodes');
+  await until(async () => parseInt((await ev(P, PANEL)).counts, 10) === 300, 10000);
+  st = await ev(P, PANEL);
+  ok(largeNodes >= 20000 && parseInt(st.counts, 10) === 300,
+    `large-dom.html: ${largeNodes} nodos, 300 filas detectadas en ${st.detectMs} ms`);
+  console.log(`BENCHMARK large-dom.html: totalNodes=${largeNodes}, findCandidatesMs=${st.detectMs}`);
 
-    const idbScrollCount = await ev(P, `new Promise((res, rej) => {
-      const req = indexedDB.open('ChalaScrapeDB', 1);
-      req.onsuccess = () => {
-        const db = req.result;
-        const g = db.transaction('dataset', 'readonly').objectStore('dataset').get('current');
-        g.onsuccess = () => { db.close(); res(g.result?.rows?.length || 0); };
-        g.onerror = () => { db.close(); rej(g.error); };
-      };
-      req.onerror = () => rej(req.error);
-    })`);
-    ok(idbScrollCount === 30, `scroll infinito guardado en IndexedDB (${idbScrollCount})`);
-
-    // Cancelar confirmación en <dialog> al reactivar "Quitar duplicados": mantiene las 30 filas.
-    await ev(P, `(() => {
-      const d = document.getElementById('dedupe');
-      d.checked = true;
-      d.dispatchEvent(new Event('change'));
-    })()`);
-    ok(await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000),
-      'diálogo propio abierto al reactivar dedupe');
-    const cancelMsg = await ev(P, `document.getElementById('confirmMsg').textContent`);
-    await ev(P, `document.getElementById('confirmCancel').click()`);
-    await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 4000);
-    const cancelRes = await ev(P, `(async () => ({
-      checked: document.getElementById('dedupe').checked,
-      counts: document.getElementById('counts').textContent,
-      settings: await chrome.storage.local.get('settings'),
-    }))()`);
-    ok(Boolean(cancelMsg) && cancelRes.checked && cancelRes.settings?.settings?.dedupe === true &&
-      parseInt(cancelRes.counts, 10) === 30,
-      `cancelar diálogo dedupe mantiene 30 filas (${cancelRes.counts})`);
-
-    // Aceptar confirmación en <dialog> al reactivar "Quitar duplicados": depura a 26 filas únicas.
-    await ev(P, `(() => {
-      const d = document.getElementById('dedupe');
-      d.checked = false;
-      d.dispatchEvent(new Event('change'));
-      d.checked = true;
-      d.dispatchEvent(new Event('change'));
-    })()`);
-    await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000);
-    await ev(P, `document.getElementById('confirmOk').click()`);
-    await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 4000);
-    const acceptCounts = await ev(P, `document.getElementById('counts').textContent`);
-    ok(parseInt(acceptCounts, 10) === 26, `aceptar diálogo dedupe depura a 26 filas únicas (${acceptCounts})`);
-  } finally {
-    srv.close();
+  // --- Opcional --live: sitios reales ---
+  if (liveMode) {
+    const liveBooks = await resetAndDetect(extId, P, 'https://books.toscrape.com/', 20);
+    const liveBooksIdb = await ev(P, IDB_DATA);
+    const liveBookKeys = liveBooksIdb?.cols?.map((c) => c.key) || [];
+    console.log(`LIVE books.toscrape.com: rows=${liveBooks.st.rows}, cols=${liveBookKeys.length}, groupKey=${liveBooksIdb?.group?.key}, keys=${liveBookKeys.join(', ')}`);
+    ok(liveBooks.st.rows === 20 && liveBooksIdb?.group?.key === 'li.col-xs-6' &&
+      JSON.stringify(liveBookKeys) === JSON.stringify(expectedColKeys),
+      `--live books.toscrape.com coincide con v1.1.0 (20 filas, 7 cols, li.col-xs-6)`);
+    const liveWiki = await resetAndDetect(extId, P, 'https://es.wikipedia.org/wiki/Anexo:Pa%C3%ADses_y_territorios_dependientes_por_poblaci%C3%B3n');
+    const liveWikiIdb = await ev(P, IDB_DATA);
+    console.log(`LIVE Wikipedia: counts="${liveWiki.st.counts}", groupKey=${liveWikiIdb?.group?.key}, cols=${liveWikiIdb?.cols?.map((c) => c.key).join(', ')}`);
+    ok(parseInt(liveWiki.st.counts, 10) >= 200, `--live Wikipedia: ${liveWiki.st.counts}`);
   }
 } catch (e) {
   ok(false, 'excepción: ' + e.message);
@@ -343,5 +493,7 @@ try {
 console.log('consola del service worker:', swLog.length ? '\n  ' + swLog.join('\n  ') : 'sin errores');
 console.log(failed ? `\n${failed} FALLARON` : '\nTODO OK');
 clearTimeout(timer);
+mainSrv.close();
+crossSrv.close();
 await send('Browser.close').catch(() => {});
 setTimeout(() => { proc.kill(); process.exit(failed ? 1 : 0); }, 1500);

@@ -14,7 +14,9 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 const {
   DATASET_KEY,
+  KEY_VERSION,
   STORE_NAME,
+  areColumnKeysCompatible,
   clearDataset,
   loadAndMigrate,
   readDataset,
@@ -138,6 +140,7 @@ async function testStorageAndMigration() {
   const first = await loadAndMigrate({ idb, storageLocal });
   assert.equal(first.migrated, true, 'migra desde storage.local.data en el primer arranque');
   assert.equal(first.dataset.rows.length, 2);
+  assert.equal(first.keyVersionMismatch, true, 'dataset migrado de v1.0.x marca keyVersionMismatch');
   assert.deepEqual(first.settings, { mode: 'scroll', delay: 2.5, dedupe: true });
   assert.equal('data' in storageLocal._raw, false, 'elimina clave legacy data tras migrar');
   assert.deepEqual(storageLocal._raw.settings, { mode: 'scroll', delay: 2.5, dedupe: true });
@@ -145,12 +148,14 @@ async function testStorageAndMigration() {
   const storedInIdb = await readDataset(idb);
   assert.equal(storedInIdb.rows.length, 2, 'las filas residen en IndexedDB');
 
-  // Segundo arranque lee desde IndexedDB sin re-migrar.
+  // Guardado con KEY_VERSION actual ya no reporta incompatibilidad al recargar.
+  await saveDataset({ cols: [{ key: 'c0', name: 'Nombre' }], rows: [['A']], keyVersion: KEY_VERSION }, idb);
   storageLocal._raw.settings.dedupe = false;
   const second = await loadAndMigrate({ idb, storageLocal });
   assert.equal(second.migrated, false);
+  assert.equal(second.keyVersionMismatch, false, 'keyVersion actual no reporta incompatibilidad');
   assert.equal(second.settings.dedupe, false);
-  assert.equal(second.dataset.rows.length, 2);
+  assert.equal(second.dataset.rows.length, 1);
 
   await clearDataset(idb);
   assert.equal(await readDataset(idb), null, 'clearDataset limpia IndexedDB');
@@ -169,5 +174,26 @@ async function testStorageAndMigration() {
   assert.ok(legacyStorage._raw.data, 'si falla IndexedDB por cuota, conserva data legacy sin perder filas');
 }
 
+// Verifica compatibilidad por comparación de col.key al restaurar o paginar datasets v1.
+function testColumnKeyCompatibility() {
+  const booksCols = [
+    { key: '>article.product_pod>h3>a', name: 'Título' },
+    { key: '>article.product_pod>div.product_price>p.price_color', name: 'Precio' },
+  ];
+  assert.equal(areColumnKeysCompatible(booksCols, booksCols), true, 'claves iguales deben ser compatibles');
+  assert.equal(
+    areColumnKeysCompatible(booksCols, [...booksCols, { key: '>article.product_pod>p.badge', name: 'Nuevo' }]),
+    true,
+    'superconjunto de claves debe ser compatible'
+  );
+  assert.equal(
+    areColumnKeysCompatible([{ key: '>li.d-flex>span', name: 'Item' }], [{ key: '>li>span', name: 'Item' }]),
+    false,
+    'claves v1 con d-flex incompatible contra extracción sin clase utilitaria'
+  );
+  assert.equal(areColumnKeysCompatible(booksCols, []), false, 'extracción vacía no es compatible');
+}
+
 await testStorageAndMigration();
+testColumnKeyCompatibility();
 console.log('storage: TODO OK');

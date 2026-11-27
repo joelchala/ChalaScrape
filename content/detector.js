@@ -1,58 +1,45 @@
-// ChalaScrape — detección de patrones repetitivos, resaltado y extracción.
+// ChalaScrape — detección de patrones repetitivos, resaltado, selección manual y extracción.
 // Se inyecta bajo demanda desde background.js (activeTab); no corre en ninguna página por defecto.
 (() => {
   if (window.__chalaScrape) return;
   window.__chalaScrape = true;
 
-  const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'br', 'hr', 'link', 'meta', 'iframe', 'canvas', 'select', 'option']);
-  const TABLE_PARTS = /^(table|thead|tbody|tfoot|tr)$/;
-  const CLICKABLE = 'a, button, [role="button"], input[type="button"], input[type="submit"]';
+  const D = window.__chalaScrapeDom;
   const t = (k) => chrome.i18n.getMessage(k);
-
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const seg = (el) => el.localName + (el.classList[0] ? '.' + el.classList[0] : '');
-  const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
-  const abs = (url) => {
-    try { return new URL(url, location.href).href; } catch { return ''; }
-  };
-
-  function cssPath(el) {
-    const parts = [];
-    for (; el && el !== document.documentElement; el = el.parentElement) {
-      if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) {
-        parts.unshift('#' + CSS.escape(el.id));
-        break;
-      }
-      const same = [...el.parentElement.children].filter((c) => c.localName === el.localName);
-      parts.unshift(el.localName + (same.length > 1 ? `:nth-of-type(${same.indexOf(el) + 1})` : ''));
-    }
-    return parts.join('>');
-  }
 
   // ---------- Detección ----------
 
   const isTable = (c) => c.container.localName === 'table';
+  const isAria = (c) => c.key === 'aria:row';
 
+  // Obtiene los ítems visibles de un contenedor según el tipo de clave (tabla, ARIA, huella o seg).
   function itemsOf(container, key) {
-    const all = container.localName === 'table'
-      ? [...container.rows].filter((r) => r.querySelector('td'))
-      : [...container.children].filter((c) => seg(c) === key);
-    return all.filter(visible);
+    if (container.localName === 'table') {
+      return [...container.rows].filter((r) => r.querySelector('td')).filter(D.visible);
+    }
+    if (key === 'aria:row') {
+      return D.ariaRows(container).filter((r) => r.querySelector(D.ARIA_CELL_SEL)).filter(D.visible);
+    }
+    if (key?.startsWith('~')) {
+      const target = key.slice(1);
+      return [...container.children]
+        .filter((c) => !D.SKIP.has(c.localName) && D.structKey(c) === target)
+        .filter(D.visible);
+    }
+    return [...container.children].filter((c) => D.seg(c) === key).filter(D.visible);
   }
 
   // Puntaje: cantidad × tamaño × parecido estructural. Favorece listados grandes y homogéneos
   // frente a menús (ítems pequeños) y secciones de página (pocas y muy distintas entre sí).
   function score(items) {
     const sample = items.slice(0, 20);
-    let area = 0, filled = 0;
+    let area = 0;
+    let filled = 0;
     const sizes = [];
     for (const it of sample) {
       const r = it.getBoundingClientRect();
       area += r.width * r.height;
-      if (clean(it.textContent) || it.querySelector('img')) filled++;
+      if (D.clean(it.textContent) || it.querySelector('img')) filled++;
       sizes.push(it.getElementsByTagName('*').length + 1);
     }
     if (filled < sample.length / 2) return 0;
@@ -61,34 +48,71 @@
     return items.length * Math.sqrt(area / sample.length) / (1 + sd / mean);
   }
 
+  // Busca candidatos en el DOM principal y en todos los ShadowRoot abiertos accesibles.
   function findCandidates() {
     const out = [];
-    for (const table of document.querySelectorAll('table')) {
-      const items = itemsOf(table);
-      if (items.length >= 2) out.push({ container: table, key: 'tr', items });
-    }
-    for (const el of document.body.querySelectorAll('*')) {
-      if (el.children.length < 3 || SKIP.has(el.localName) || TABLE_PARTS.test(el.localName)) continue;
-      const counts = {};
-      for (const c of el.children) {
-        if (!SKIP.has(c.localName)) counts[seg(c)] = (counts[seg(c)] || 0) + 1;
+    for (const root of D.allRoots()) {
+      for (const table of root.querySelectorAll('table')) {
+        const items = itemsOf(table, 'tr');
+        if (items.length >= 2) out.push({ container: table, key: 'tr', items });
       }
-      for (const key in counts) {
-        if (counts[key] < 3) continue;
-        const items = itemsOf(el, key);
-        if (items.length >= 3) out.push({ container: el, key, items });
+      for (const grid of root.querySelectorAll('[role="table"], [role="grid"], [role="treegrid"]')) {
+        const items = itemsOf(grid, 'aria:row');
+        if (items.length >= 2) out.push({ container: grid, key: 'aria:row', items });
+      }
+      for (const el of root.querySelectorAll('*')) {
+        if (el.children.length < 3 || D.SKIP.has(el.localName) || D.TABLE_PARTS.test(el.localName)) continue;
+        if (D.isAriaTable(el)) continue;
+
+        const segCounts = {};
+        const structCounts = {};
+        for (const c of el.children) {
+          if (D.SKIP.has(c.localName)) continue;
+          const hasReliable = c.classList.length === 0 || Boolean(D.reliableClass(c));
+          if (hasReliable) {
+            const k = D.seg(c);
+            segCounts[k] = (segCounts[k] || 0) + 1;
+          }
+          const sk = D.structKey(c);
+          if (sk) {
+            const k = '~' + sk;
+            structCounts[k] = (structCounts[k] || 0) + 1;
+          }
+        }
+
+        const coveredSets = [];
+        for (const key in segCounts) {
+          if (segCounts[key] < 3) continue;
+          const items = itemsOf(el, key);
+          if (items.length >= 3) {
+            out.push({ container: el, key, items });
+            coveredSets.push(new Set(items));
+          }
+        }
+
+        // Solo recurre a la huella estructural si no está ya cubierto por una clase confiable equivalente.
+        for (const key in structCounts) {
+          if (structCounts[key] < 3) continue;
+          const items = itemsOf(el, key);
+          if (items.length < 3) continue;
+          const alreadyCovered = coveredSets.some(
+            (set) => set.size === items.length && items.every((it) => set.has(it))
+          );
+          if (!alreadyCovered) out.push({ container: el, key, items });
+        }
       }
     }
     for (const c of out) c.score = score(c.items);
     return out.filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12);
   }
 
-  const describe = (c) => ({ sel: cssPath(c.container), key: c.key });
+  const describe = (c) => ({ sel: D.cssPath(c.container), key: c.key, score: c.score || 0 });
 
-  // Reubica el grupo tras una navegación (paginación): mismo contenedor o, si cambió, el más parecido.
+  // Reubica el grupo tras una navegación o scroll (soporta Shadow DOM abierto vía queryDeep).
   function resolve(group) {
+    if (!group) return null;
     let container = null;
-    try { container = document.querySelector(group.sel); } catch { /* selector inválido en esta página */ }
+    try { container = D.queryDeep(group.sel); } catch { /* selector inválido en esta página */ }
     if (container) {
       const items = itemsOf(container, group.key);
       if (items.length) return { container, key: group.key, items };
@@ -101,43 +125,52 @@
 
   const imgSrc = (img) => {
     const s = img.getAttribute('data-src') || img.currentSrc || img.getAttribute('src') || '';
-    return s.startsWith('data:') ? '' : s && abs(s);
+    return s.startsWith('data:') ? '' : s && D.abs(s);
   };
   const linkHref = (a) => (/^(javascript|data):/i.test(a.getAttribute('href')) ? '' : a.href);
 
-  // Recorre un ítem y emite campos (clave estable por ruta, nombre sugerido, valor).
-  // El nombre sale de la clase más cercana (propia o heredada del ancestro) o, si no hay, de la etiqueta.
+  // Recorre un ítem (y su shadowRoot abierto si tiene) emitiendo clave estable, nombre sugerido y valor.
   function walk(el, path, put, cls = '') {
-    if (SKIP.has(el.localName) || !el.checkVisibility()) return;
-    cls = el.classList[0] || cls;
-    const name = clean((cls || el.localName).replace(/[-_]+/g, ' '));
+    if (D.SKIP.has(el.localName) || !el.checkVisibility()) return;
+    const rel = D.reliableClass(el);
+    cls = rel || cls;
+    const name = D.clean((cls || el.localName).replace(/[-_]+/g, ' '));
     if (el.localName === 'img') return put(path + '@src', `${name} (${t('colImage')})`, imgSrc(el));
+
+    if (el.shadowRoot) {
+      const nth = {};
+      for (const child of el.shadowRoot.children) {
+        if (D.SKIP.has(child.localName)) continue;
+        const s = D.seg(child);
+        nth[s] = (nth[s] || 0) + 1;
+        walk(child, `${path}>>>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls);
+      }
+    }
+
     if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) {
-      // Texto mezclado con etiquetas en línea (<p>Hola <b>mundo</b></p>): se toma como un solo campo.
-      put(path, name, clean(el.innerText));
+      put(path, name, D.clean(el.innerText));
       el.querySelectorAll('a[href], img').forEach((d, i) => (d.localName === 'img'
         ? put(`${path}@src${i}`, `${name} (${t('colImage')})`, imgSrc(d))
         : put(`${path}@href${i}`, `${name} (${t('colLink')})`, linkHref(d))));
     } else {
       const nth = {};
       for (const child of el.children) {
-        const s = seg(child);
+        const s = D.seg(child);
         nth[s] = (nth[s] || 0) + 1;
         walk(child, `${path}>${s}${nth[s] > 1 ? ':' + nth[s] : ''}`, put, cls);
       }
     }
-    // El enlace va después de su texto para que la columna de texto quede primero.
     if (el.localName === 'a' && el.hasAttribute('href')) put(path + '@href', `${name} (${t('colLink')})`, linkHref(el));
   }
 
   function tableHeads(table) {
     const row = table.tHead?.rows[0] || [...table.rows].find((r) => !r.querySelector('td'));
-    return row ? [...row.cells].map((c) => clean(c.innerText)) : [];
+    return row ? [...row.cells].map((c) => D.clean(c.innerText)) : [];
   }
 
   function extract(c) {
-    const heads = isTable(c) ? tableHeads(c.container) : null;
-    const cols = new Map(); // clave → nombre sugerido, en orden de aparición
+    const heads = isTable(c) ? tableHeads(c.container) : isAria(c) ? D.ariaTableHeads(c.container) : null;
+    const cols = new Map();
     const recs = c.items.map((item) => {
       const rec = {};
       const put = (key, name, val) => {
@@ -145,18 +178,19 @@
         rec[key] = val;
         if (!cols.has(key)) cols.set(key, name);
       };
-      // Tablas: una columna por celda (más su primer enlace e imagen). Recorrer cada celda por dentro
-      // multiplica las columnas cuando las filas no tienen todas el mismo marcado (p. ej. Wikipedia).
       if (heads) {
-        [...item.cells].forEach((cell, i) => {
+        const cells = isTable(c) ? [...item.cells] : [...item.querySelectorAll(D.ARIA_CELL_SEL)];
+        cells.forEach((cell, i) => {
           const name = heads[i] || `${t('colDefault')} ${i + 1}`;
           const a = cell.querySelector('a[href]');
           const img = cell.querySelector('img');
-          put('c' + i, name, clean(cell.innerText));
+          put('c' + i, name, D.clean(cell.innerText));
           if (a) put(`c${i}@href`, `${name} (${t('colLink')})`, linkHref(a));
           if (img) put(`c${i}@src`, `${name} (${t('colImage')})`, imgSrc(img));
         });
-      } else walk(item, '', put);
+      } else {
+        walk(item, '', put);
+      }
       return rec;
     });
     const keys = [...cols.keys()];
@@ -169,46 +203,163 @@
   // ---------- Resaltado ----------
 
   function highlight(c) {
-    document.querySelectorAll('[data-chalascrape]').forEach((e) => e.removeAttribute('data-chalascrape'));
+    for (const root of D.allRoots()) {
+      root.querySelectorAll('[data-chalascrape]').forEach((e) => e.removeAttribute('data-chalascrape'));
+    }
     if (!c) return;
+    D.ensureHighlightStyle(c.container.getRootNode());
     c.container.setAttribute('data-chalascrape', 'container');
     c.items.forEach((e) => e.setAttribute('data-chalascrape', 'item'));
   }
 
-  // ---------- Botón "Siguiente" ----------
+  // ---------- Botón "Siguiente" y Selección manual de contenedor ----------
 
-  const nextLabel = (el) => clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title).slice(0, 80);
-  const classOf = (el) => el.getAttribute('class') || '';
+  const nextLabel = (el) => D.clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title).slice(0, 80);
 
   function findNext(d) {
     let el = null;
-    try { el = document.querySelector(d.sel); } catch { /* selector inválido en esta página */ }
+    try { el = D.queryDeep(d.sel); } catch { /* selector inválido */ }
     if (el && nextLabel(el) === d.label) return el;
-    // La posición cambia entre páginas ("Anterior" aparece en la 2): se busca por etiqueta + clases + texto.
-    return [...document.querySelectorAll(d.tag)].filter((e) => classOf(e) === d.cls && nextLabel(e) === d.label).pop() || null;
+    for (const root of D.allRoots()) {
+      const match = [...root.querySelectorAll(d.tag)]
+        .filter((e) => D.classOf(e) === d.cls && nextLabel(e) === d.label)
+        .pop();
+      if (match) return match;
+    }
+    return null;
+  }
+
+  // Infiere un candidato repetitivo (tabla, ARIA o lista) a partir del nodo pulsado manualmente.
+  function inferContainerFromTarget(target) {
+    const tbl = target.closest?.('table');
+    if (tbl) {
+      const items = itemsOf(tbl, 'tr');
+      if (items.length >= 2) return { container: tbl, key: 'tr', items };
+    }
+    const aria = target.closest?.('[role="table"], [role="grid"], [role="treegrid"]');
+    if (aria) {
+      const items = itemsOf(aria, 'aria:row');
+      if (items.length >= 2) return { container: aria, key: 'aria:row', items };
+    }
+    let cur = target;
+    while (cur && cur !== document.documentElement) {
+      if (cur.localName === 'table') {
+        const items = itemsOf(cur, 'tr');
+        if (items.length >= 2) return { container: cur, key: 'tr', items };
+      }
+      if (D.isAriaTable(cur)) {
+        const items = itemsOf(cur, 'aria:row');
+        if (items.length >= 2) return { container: cur, key: 'aria:row', items };
+      }
+      const parent = cur.parentElement;
+      if (parent && parent !== document.body && !/^(td|th|tr|thead|tbody|tfoot)$/.test(cur.localName)) {
+        const segK = (cur.classList.length === 0 || D.reliableClass(cur)) ? D.seg(cur) : null;
+        if (segK) {
+          const items = itemsOf(parent, segK);
+          if (items.length >= 2) return { container: parent, key: segK, items };
+        }
+        const sk = D.structKey(cur);
+        if (sk) {
+          const items = itemsOf(parent, '~' + sk);
+          if (items.length >= 2) return { container: parent, key: '~' + sk, items };
+        }
+      }
+      if (cur.children?.length >= 2 && !/^(tr|thead|tbody|tfoot)$/.test(cur.localName)) {
+        const bySeg = {};
+        for (const ch of cur.children) {
+          if (D.SKIP.has(ch.localName)) continue;
+          const k = D.seg(ch);
+          bySeg[k] = (bySeg[k] || 0) + 1;
+        }
+        const bestKey = Object.keys(bySeg).sort((a, b) => bySeg[b] - bySeg[a])[0];
+        if (bestKey && bySeg[bestKey] >= 2) {
+          const items = itemsOf(cur, bestKey);
+          if (items.length >= 2) return { container: cur, key: bestKey, items };
+        }
+      }
+      cur = parent || cur.getRootNode?.()?.host || null;
+    }
+    return null;
   }
 
   let stopPick = null;
+
   function startPick() {
     stopPick?.();
     let last = null;
     const mark = (el) => {
       last?.removeAttribute('data-chalascrape-pick');
       last = el;
-      el?.setAttribute('data-chalascrape-pick', '');
+      if (el) {
+        D.ensureHighlightStyle(el.getRootNode());
+        el.setAttribute('data-chalascrape-pick', '');
+      }
     };
     const finish = (next) => {
-      stopPick();
+      stopPick?.();
       chrome.runtime.sendMessage({ type: 'nextPicked', next }).catch(() => {});
     };
-    const over = (e) => mark(e.target.closest(CLICKABLE) || e.target);
+    const rawTarget = (e) => e.composedPath?.()[0] || e.target;
+    const over = (e) => {
+      const tEl = rawTarget(e);
+      mark(tEl.closest?.(D.CLICKABLE) || tEl);
+    };
     const click = (e) => {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const el = e.target.closest(CLICKABLE) || e.target;
-      finish({ sel: cssPath(el), tag: el.localName, cls: classOf(el), label: nextLabel(el) });
+      const tEl = rawTarget(e);
+      const el = tEl.closest?.(D.CLICKABLE) || tEl;
+      finish({ sel: D.cssPath(el), tag: el.localName, cls: D.classOf(el), label: nextLabel(el) });
     };
     const key = (e) => e.key === 'Escape' && finish(null);
+    stopPick = () => {
+      mark(null);
+      document.removeEventListener('mouseover', over, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('keydown', key, true);
+      stopPick = null;
+    };
+    document.addEventListener('mouseover', over, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('keydown', key, true);
+    return { ok: true };
+  }
+
+  // Activa el modo de selección manual de contenedor reutilizando captura y cancelación con Escape.
+  function startPickContainer() {
+    stopPick?.();
+    let last = null;
+    const mark = (el) => {
+      last?.removeAttribute('data-chalascrape-pick');
+      last = el;
+      if (el) {
+        D.ensureHighlightStyle(el.getRootNode());
+        el.setAttribute('data-chalascrape-pick', '');
+      }
+    };
+    const finish = (payload) => {
+      stopPick?.();
+      chrome.runtime.sendMessage({ type: 'containerPicked', ...payload }).catch(() => {});
+    };
+    const over = (e) => {
+      const target = e.composedPath?.()[0] || e.target;
+      const cand = inferContainerFromTarget(target);
+      mark(cand?.container || target);
+    };
+    const click = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const target = e.composedPath?.()[0] || e.target;
+      const cand = inferContainerFromTarget(target);
+      if (!cand) return finish({ group: null, failed: true });
+      highlight(cand);
+      cand.items[0]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      finish({
+        group: { ...describe(cand), frameSel: D.getFrameSelector(), frameUrl: D.cleanFrameUrl() },
+        ...extract(cand),
+      });
+    };
+    const key = (e) => e.key === 'Escape' && finish({ group: null, failed: false });
     stopPick = () => {
       mark(null);
       document.removeEventListener('mouseover', over, true);
@@ -242,8 +393,31 @@
       idx = 0;
       return show();
     },
+    detectAll: () => {
+      const started = performance.now();
+      cands = findCandidates();
+      const elapsedMs = Math.round((performance.now() - started) * 100) / 100;
+      return {
+        candidates: cands.map((c, index) => ({ ...describe(c), index })),
+        crossOriginIframes: D.countCrossOriginIframes(),
+        frameSel: D.getFrameSelector(),
+        frameUrl: D.cleanFrameUrl(),
+        elapsedMs,
+      };
+    },
+    frameInfo: () => ({
+      frameSel: D.getFrameSelector(),
+      frameUrl: D.cleanFrameUrl(),
+      readyState: document.readyState,
+    }),
+    selectGroup: ({ group }) => {
+      const c = resolve(group);
+      highlight(c);
+      if (!c) return { group: null, cols: [], rows: [] };
+      c.items[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return { group: describe(c), ...extract(c) };
+    },
     cycle: () => {
-      // Se vuelve a detectar siempre: tras paginar o hacer scroll los elementos anteriores ya no están en el DOM.
       cands = findCandidates();
       idx = cands.length ? (idx + 1) % cands.length : 0;
       return show();
@@ -259,6 +433,11 @@
       return { ok: true };
     },
     pickNext: startPick,
+    pickContainer: startPickContainer,
+    cancelPick: () => {
+      stopPick?.();
+      return { ok: true };
+    },
     clickNext: ({ next }) => {
       const el = findNext(next);
       if (!el || el.closest('[disabled], .disabled, [aria-disabled="true"]')) return { done: true };
@@ -266,8 +445,16 @@
       return { ok: true };
     },
     scroll: ({ group }) => {
-      // Cubre listas con scroll interno (último ítem a la vista) y scroll de ventana.
-      resolve(group)?.items.at(-1)?.scrollIntoView({ block: 'end' });
+      const c = resolve(group);
+      const scroller = c && D.findScrollableAncestor(c.container);
+      if (scroller) {
+        const step = Math.max(Math.round(scroller.clientHeight * 0.7), 200);
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        scroller.scrollTop = Math.min(maxTop, scroller.scrollTop + step);
+        scroller.dispatchEvent(new Event('scroll'));
+        return { ok: true };
+      }
+      c?.items.at(-1)?.scrollIntoView({ block: 'end' });
       window.scrollTo(0, document.documentElement.scrollHeight);
       return { ok: true };
     },

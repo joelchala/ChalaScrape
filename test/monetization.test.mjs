@@ -203,20 +203,25 @@ function testPackages() {
       const configJs = fs.readFileSync(path.join(dir, 'sidepanel/config.js'), 'utf8');
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
 
-      // Recorre todo archivo de texto dentro del paquete para asegurar ausencia de URLs y DEV_KEY.
+      // Recorre todo archivo dentro del paquete para auditar contenido, ausencia de test/ y libs nuevas.
+      const allFiles = [];
       const textFiles = [];
       const walk = (base) => {
         for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
           const full = path.join(base, entry.name);
           if (entry.isDirectory()) walk(full);
-          else if (/\.(js|mjs|html|css|json|md)$/i.test(entry.name)) {
-            textFiles.push({ file: path.relative(dir, full), text: fs.readFileSync(full, 'utf8') });
+          else {
+            const rel = path.relative(dir, full).replace(/\\/g, '/');
+            allFiles.push(rel);
+            if (/\.(js|mjs|html|css|json|md)$/i.test(entry.name)) {
+              textFiles.push({ file: rel, text: fs.readFileSync(full, 'utf8') });
+            }
           }
         }
       };
       walk(dir);
 
-      return { licenseJs, configJs, manifest, textFiles };
+      return { licenseJs, configJs, manifest, allFiles, textFiles };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -229,6 +234,18 @@ function testPackages() {
     assert.ok(pkg.configJs.includes('MONETIZATION_ENABLED = false'), `ZIP ${label} incluye config.js`);
     assert.equal(pkg.manifest.version, pkgVersion);
     assert.equal(pkg.manifest.host_permissions, undefined, `sin host_permissions en ${label}`);
+    assert.ok(pkg.allFiles.includes('content/dom.js'), `ZIP ${label} incluye content/dom.js`);
+    assert.ok(pkg.allFiles.includes('content/detector.js'), `ZIP ${label} incluye content/detector.js`);
+    assert.equal(
+      pkg.allFiles.some((f) => /^(test|server|store|scripts|\.claude)\//.test(f)),
+      false,
+      `ZIP ${label} no debe incluir test/, server/, store/, scripts/ ni .claude/`
+    );
+    assert.deepEqual(
+      pkg.allFiles.filter((f) => f.startsWith('lib/')),
+      ['lib/xlsx.full.min.js'],
+      `ZIP ${label} solo debe incluir lib/xlsx.full.min.js sin librerías nuevas`
+    );
     for (const { file, text } of pkg.textFiles) {
       assert.ok(!text.includes('CHALA-DEV-2026'), `${label}/${file} no debe contener CHALA-DEV-2026`);
       assert.ok(!text.includes('chalascrape.vercel.app'), `${label}/${file} no debe contener chalascrape.vercel.app`);

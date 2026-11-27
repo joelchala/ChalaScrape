@@ -48,9 +48,10 @@
       getManifest: () => ({}), // sin update_url = instalación de desarrollo
       onMessage: { addListener: (f) => listeners.push(f) },
       sendMessage: async (m) => {
+        const payload = m.toAllFrames ? m.payload : m.toTab ? m.payload : m;
         let out;
-        for (const f of listeners) f(m.toTab ? m.payload : m, {}, (r) => { out = r; });
-        return out;
+        for (const f of listeners) f(payload, { frameId: 0 }, (r) => { out = r; });
+        return m.toAllFrames ? { frames: [{ frameId: 0, data: out }] } : out;
       },
     },
     storage: {
@@ -80,10 +81,12 @@
   });
 
   // ---------- Carga del detector y del panel ----------
-  await new Promise((res, rej) => {
-    const s = Object.assign(document.createElement('script'), { src: '../content/detector.js', onload: res, onerror: rej });
-    document.head.append(s);
-  });
+  for (const src of ['../content/dom.js', '../content/detector.js']) {
+    await new Promise((res, rej) => {
+      const s = Object.assign(document.createElement('script'), { src, onload: res, onerror: rej });
+      document.head.append(s);
+    });
+  }
   const frame = document.getElementById('panel');
   const html = await (await fetch('../sidepanel/index.html')).text();
   frame.srcdoc = html.replace('<head>', `<head><base href="../sidepanel/"><script>

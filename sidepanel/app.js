@@ -11,7 +11,14 @@ import {
 } from './export.js';
 import { initLicense, isPro, openLicense } from './license.js';
 import { selectScrollRows } from './scroll.js';
-import { clearDataset, loadAndMigrate, saveDataset, saveSettings } from './storage.js';
+import {
+  KEY_VERSION,
+  areColumnKeysCompatible,
+  clearDataset,
+  loadAndMigrate,
+  saveDataset,
+  saveSettings,
+} from './storage.js';
 
 const FREE_ROWS = 50;     // tope de filas por archivo en el plan Free
 const PREVIEW_ROWS = 100; // filas que se pintan en la vista previa
@@ -31,6 +38,7 @@ let state = {
   delay: 2,
   dedupe: true,
   acc: false,
+  keyVersion: KEY_VERSION,
 };
 let pro = isPro();
 let tabId = null;
@@ -41,6 +49,10 @@ let lastBatchSigs = [];
 let scrollOffset = 0;
 let headKey = null;
 let saveQueue = Promise.resolve();
+let allCandidates = [];
+let candIdx = 0;
+let keyVersionMismatch = false;
+let crossOriginNotice = false;
 
 const status = (text) => { $('status').textContent = text; };
 
@@ -58,6 +70,7 @@ function saveDatasetState() {
     group: state.group,
     next: state.next,
     acc: state.acc,
+    keyVersion: state.keyVersion ?? KEY_VERSION,
   };
   saveQueue = saveQueue.then(() => saveDataset(snapshot)).catch(handleStorageError);
   return saveQueue;
@@ -78,10 +91,20 @@ async function activeTab() {
   return tab?.id ?? clickedTab();
 }
 
-async function toTab(payload) {
+async function toTab(payload, frameId = state.group?.frameId ?? 0) {
   tabId ??= await activeTab();
   if (tabId == null) throw new Error('no se encontró la pestaña');
-  const res = await chrome.runtime.sendMessage({ toTab: tabId, payload });
+  const res = await chrome.runtime.sendMessage({ toTab: tabId, frameId, payload });
+  if (res === undefined) throw new Error('sin respuesta del service worker');
+  if (res?.error) throw new Error(res.error);
+  return res;
+}
+
+// Envía una orden a todos los frames del mismo origen accesibles en la pestaña activa.
+async function toAllFrames(payload) {
+  tabId ??= await activeTab();
+  if (tabId == null) throw new Error('no se encontró la pestaña');
+  const res = await chrome.runtime.sendMessage({ toAllFrames: tabId, payload });
   if (res === undefined) throw new Error('sin respuesta del service worker');
   if (res?.error) throw new Error(res.error);
   return res;
@@ -102,7 +125,13 @@ function uniqueName(name) {
   return out;
 }
 
-// Integra una extracción { cols, rows } alineando por clave de columna. Devuelve cuántas filas nuevas entraron.
+// Formatea el sufijo de filas duplicadas omitidas para mostrarlo en el estado.
+function formatDupSuffix(skipped) {
+  if (!skipped) return '';
+  return ` (${skipped === 1 ? t('dupSkippedOne') : t('dupSkippedMany', skipped)})`;
+}
+
+// Integra una extracción { cols, rows } alineando por clave de columna. Devuelve { added, skipped }.
 function merge(res, replace = false, { scroll = false } = {}) {
   if (replace) {
     Object.assign(state, { cols: [], rows: [], hidden: [], acc: false });
@@ -135,17 +164,22 @@ function merge(res, replace = false, { scroll = false } = {}) {
     // En paginación por botón con "Quitar duplicados" apagado, corta si la página repite exactamente el lote previo.
     if (!replace && !state.dedupe && sigs.length === lastBatchSigs.length &&
       sigs.every((x, i) => x === lastBatchSigs[i])) {
-      return 0;
+      return { added: 0, skipped: 0 };
     }
     scrollOffset = mapped.length;
     lastBatchSigs = sigs;
   }
 
-  // En reemplazo o modo "next" con dedupe=true conserva duplicados legítimos dentro del mismo lote nuevo.
   const fresh = [];
+  let skipped = 0;
   for (const [row, s] of candidate) {
     if (state.dedupe) {
-      if (!seen.has(s)) fresh.push([row, s]);
+      if (!seen.has(s)) {
+        seen.add(s);
+        fresh.push([row, s]);
+      } else {
+        skipped++;
+      }
     } else {
       fresh.push([row, s]);
     }
@@ -153,9 +187,9 @@ function merge(res, replace = false, { scroll = false } = {}) {
 
   for (const [row, s] of fresh) {
     state.rows.push(row);
-    seen.add(s);
+    if (!state.dedupe) seen.add(s);
   }
-  return fresh.length;
+  return { added: fresh.length, skipped };
 }
 
 // Elimina filas repetidas ya presentes cuando el usuario reactiva "Quitar duplicados".
@@ -284,12 +318,67 @@ function render() {
   $('nextLabel').textContent = state.next ? `${t('nextPicked')}: ${state.next.label || state.next.tag}` : t('nextNone');
   $('runBtn').textContent = t(running ? 'stop' : 'start');
   const busy = running || exporting;
-  for (const id of ['detectBtn', 'cycleBtn', 'pickBtn', 'clearBtn', 'mode', 'dedupe']) $(id).disabled = busy;
+  for (const id of ['detectBtn', 'cycleBtn', 'pickContainerBtn', 'autoModeBtn', 'pickBtn', 'clearBtn', 'mode', 'dedupe']) {
+    $(id).disabled = busy;
+  }
+  $('autoModeBtn').hidden = !state.group?.manual;
   $('runBtn').disabled = exporting;
   $('csvBtn').disabled = $('xlsxBtn').disabled = $('jsonBtn').disabled = $('copyBtn').disabled = !has || busy;
+
+  const notices = [];
+  if (keyVersionMismatch) notices.push(t('warnKeyVersion'));
+  if (crossOriginNotice) notices.push(t('warnCrossOrigin'));
+  $('notice').textContent = notices.join(' ');
+  $('notice').hidden = notices.length === 0;
 }
 
 // ---------- Detección ----------
+
+// Resuelve el frameId actual de un grupo guardado usando su selector persistente o URL sin query/hash.
+async function resolveGroupFrameId(group) {
+  if (!group) return 0;
+  if (!group.frameSel && !group.frameUrl) return group.frameId ?? 0;
+  for (let i = 0; i < 15; i++) {
+    try {
+      const res = await toAllFrames({ type: 'frameInfo' });
+      const frames = res?.frames || [];
+      const bySel = group.frameSel ? frames.find((f) => f.data?.frameSel === group.frameSel) : null;
+      const byUrl = !bySel && group.frameUrl ? frames.find((f) => f.data?.frameUrl === group.frameUrl) : null;
+      const match = bySel || byUrl;
+      if (match && (match.data?.readyState === 'complete' || i === 14)) {
+        group.frameId = match.frameId;
+        return match.frameId;
+      }
+    } catch {
+      // Si el iframe está recargando, reintentamos tras una pausa breve.
+    }
+    await sleep(150);
+  }
+  return group.frameId ?? 0;
+}
+
+// Resalta y extrae un candidato concreto entre los detectados en todos los frames.
+async function selectCandidate(index) {
+  const cand = allCandidates[index];
+  if (!cand) return;
+  await toAllFrames({ type: 'clear' }).catch(() => {});
+  const res = await toTab({ type: 'selectGroup', group: { sel: cand.sel, key: cand.key } }, cand.frameId);
+  const { skipped } = merge(res, true);
+  state.group = res.group
+    ? {
+      sel: res.group.sel,
+      key: res.group.key,
+      frameId: cand.frameId,
+      frameSel: cand.frameSel || '',
+      frameUrl: cand.frameUrl || '',
+    }
+    : null;
+  state.keyVersion = KEY_VERSION;
+  keyVersionMismatch = false;
+  status(
+    res.group ? `${t('statusGroup', index + 1, allCandidates.length)}${formatDupSuffix(skipped)}` : t('statusNone')
+  );
+}
 
 // onTab: pestaña donde se acaba de hacer clic en el icono; sin él, "Detectar" usa la pestaña activa
 // y "Cambiar selección" sigue en la última detectada.
@@ -297,10 +386,45 @@ async function detect(type, onTab) {
   if (!(await okToDiscard())) return;
   if (type === 'detect') tabId = onTab ?? null;
   try {
-    const res = await toTab({ type });
-    merge(res, true);
-    state.group = res.group;
-    status(res.total ? t('statusGroup', res.index + 1, res.total) : t('statusNone'));
+    if (type === 'detect') {
+      const res = await toAllFrames({ type: 'detectAll' });
+      const list = [];
+      let cross = 0;
+      let detectMs = 0;
+      for (const f of res.frames || []) {
+        cross += f.data?.crossOriginIframes || 0;
+        detectMs = Math.max(detectMs, f.data?.elapsedMs || 0);
+        const frameSel = f.data?.frameSel || '';
+        const frameUrl = f.data?.frameUrl || '';
+        for (const c of f.data?.candidates || []) {
+          list.push({ ...c, frameId: f.frameId, frameSel, frameUrl });
+        }
+      }
+      $('status').dataset.detectMs = String(detectMs);
+      allCandidates = list.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 12);
+      candIdx = 0;
+      crossOriginNotice = cross > 0;
+      if (allCandidates.length) {
+        await selectCandidate(0);
+      } else {
+        await toAllFrames({ type: 'clear' }).catch(() => {});
+        merge({ cols: [], rows: [] }, true);
+        state.group = null;
+        state.keyVersion = KEY_VERSION;
+        keyVersionMismatch = false;
+        status(t('statusNone'));
+      }
+    } else if (allCandidates.length) {
+      candIdx = (candIdx + 1) % allCandidates.length;
+      await selectCandidate(candIdx);
+    } else {
+      const res = await toTab({ type: 'cycle' });
+      const { skipped } = merge(res, true);
+      state.group = res.group ? { ...res.group, frameId: state.group?.frameId ?? 0 } : null;
+      state.keyVersion = KEY_VERSION;
+      keyVersionMismatch = false;
+      status(res.total ? `${t('statusGroup', res.index + 1, res.total)}${formatDupSuffix(skipped)}` : t('statusNone'));
+    }
   } catch (e) {
     noAccess(e);
   }
@@ -308,21 +432,37 @@ async function detect(type, onTab) {
   saveDatasetState();
 }
 
+// Activa la selección manual de contenedor en todos los frames accesibles de la pestaña.
+async function pickContainer() {
+  try {
+    await toAllFrames({ type: 'pickContainer' });
+    status(t('statusPickContainer'));
+  } catch (e) {
+    noAccess(e);
+  }
+}
+
 async function clearAll() {
   if (!(await okToDiscard())) return;
   merge({ cols: [], rows: [] }, true);
   state.group = state.next = null;
+  state.keyVersion = KEY_VERSION;
+  allCandidates = [];
+  candIdx = 0;
+  keyVersionMismatch = false;
+  crossOriginNotice = false;
   status('');
   render();
   saveQueue = saveQueue.then(() => clearDataset()).catch(handleStorageError);
-  toTab({ type: 'clear' }).catch(() => {});
+  toAllFrames({ type: 'clear' }).catch(() => {});
 }
 
 // ---------- Paginación automática ----------
 
 async function pickNext() {
   try {
-    await toTab({ type: 'pickNext' });
+    const frameId = await resolveGroupFrameId(state.group);
+    await toTab({ type: 'pickNext' }, frameId);
     status(t('statusPicking'));
   } catch (e) {
     noAccess(e);
@@ -336,9 +476,28 @@ async function waitLoaded() {
   }
 }
 
+// Verifica si las claves de un dataset restaurado coinciden con las actuales antes de permitir paginar.
+async function ensureCompatibleKeyVersion(extracted) {
+  if ((state.keyVersion ?? 1) === KEY_VERSION) return true;
+  if (areColumnKeysCompatible(state.cols, extracted?.cols)) {
+    state.keyVersion = KEY_VERSION;
+    keyVersionMismatch = false;
+    return true;
+  }
+  keyVersionMismatch = true;
+  status(t('warnKeyVersion'));
+  render();
+  return false;
+}
+
 async function run() {
   if (running) { running = false; return; }
   if (!isPro()) return openLicense();
+  if (keyVersionMismatch) {
+    status(t('warnKeyVersion'));
+    render();
+    return;
+  }
   if (!state.group) return status(t('statusNone'));
   if (state.mode === 'next' && !state.next) return status(t('errPickNext'));
 
@@ -346,28 +505,48 @@ async function run() {
   render();
   let page = 1;
   let empty = 0;
+  let totalSkipped = 0;
   try {
+    let frameId = await resolveGroupFrameId(state.group);
+    if ((state.keyVersion ?? 1) !== KEY_VERSION) {
+      const probe = await toTab({ type: 'extract', group: state.group }, frameId).catch(() => ({ cols: [] }));
+      if (!(await ensureCompatibleKeyVersion(probe))) {
+        running = false;
+        render();
+        return;
+      }
+      saveDatasetState();
+    }
     while (running) {
+      frameId = await resolveGroupFrameId(state.group);
       if (state.mode === 'next') {
         // Si el clic navega, la respuesta puede cortarse: se asume que avanzó y lo confirma la extracción.
-        const r = await toTab({ type: 'clickNext', next: state.next }).catch(() => ({}));
+        const r = await toTab({ type: 'clickNext', next: state.next }, frameId).catch(() => ({}));
         if (r?.done) break;
       } else {
-        await toTab({ type: 'scroll', group: state.group });
+        await toTab({ type: 'scroll', group: state.group }, frameId);
       }
       await sleep(state.delay * 1000);
       await waitLoaded();
       if (!running) break;
-      const added = merge(await toTab({ type: 'extract', group: state.group }), false, { scroll: state.mode === 'scroll' });
+      frameId = await resolveGroupFrameId(state.group);
+      const extracted = await toTab({ type: 'extract', group: state.group }, frameId);
+      if (!(await ensureCompatibleKeyVersion(extracted))) {
+        running = false;
+        render();
+        return;
+      }
+      const { added, skipped } = merge(extracted, false, { scroll: state.mode === 'scroll' });
+      totalSkipped += skipped;
       state.acc = true;
       render();
       saveDatasetState();
-      status(t('statusPage', ++page, state.rows.length));
+      status(`${t('statusPage', ++page, state.rows.length)}${formatDupSuffix(skipped)}`);
       empty = added ? 0 : empty + 1;
       // Sin filas nuevas = fin (el scroll infinito recibe un segundo intento por si la carga fue lenta).
       if (empty >= (state.mode === 'next' ? 1 : 2)) break;
     }
-    status(t('statusDone', state.rows.length));
+    status(`${t('statusDone', state.rows.length)}${formatDupSuffix(totalSkipped)}`);
   } catch (e) {
     status(`${t('errRun')} [${e.message}]`);
   }
@@ -479,6 +658,8 @@ async function init() {
 
   $('detectBtn').addEventListener('click', () => detect('detect'));
   $('cycleBtn').addEventListener('click', () => detect('cycle'));
+  $('pickContainerBtn').addEventListener('click', pickContainer);
+  $('autoModeBtn').addEventListener('click', () => detect('detect'));
   $('clearBtn').addEventListener('click', clearAll);
   $('pickBtn').addEventListener('click', pickNext);
   $('runBtn').addEventListener('click', run);
@@ -510,15 +691,42 @@ async function init() {
     saveSettingsState();
   });
 
-  // El content script avisa directo al panel cuando el usuario elige (o cancela) el botón "Siguiente".
-  chrome.runtime.onMessage.addListener((msg) => {
+  // El content script avisa directo al panel cuando el usuario elige (o cancela) un botón o contenedor.
+  chrome.runtime.onMessage.addListener(async (msg, sender) => {
     // Clic en el icono con el panel ya abierto: detecta en esa pestaña, salvo que haya un acumulado que cuidar.
     if (msg?.type === 'actionClicked' && !running && !state.acc) detect('detect', msg.tabId);
-    if (msg?.type !== 'nextPicked') return;
-    if (msg.next) state.next = msg.next;
-    status('');
-    render();
-    saveDatasetState();
+    if (msg?.type === 'nextPicked') {
+      if (msg.next) state.next = msg.next;
+      status('');
+      render();
+      saveDatasetState();
+      return;
+    }
+    if (msg?.type === 'containerPicked') {
+      toAllFrames({ type: 'cancelPick' }).catch(() => {});
+      if (msg.group) {
+        if (!(await okToDiscard())) {
+          toAllFrames({ type: 'clear' }).catch(() => {});
+          return;
+        }
+        const { skipped } = merge({ cols: msg.cols, rows: msg.rows }, true);
+        state.group = {
+          sel: msg.group.sel,
+          key: msg.group.key,
+          frameId: sender?.frameId ?? 0,
+          frameSel: msg.group.frameSel || '',
+          frameUrl: msg.group.frameUrl || '',
+          manual: true,
+        };
+        state.keyVersion = KEY_VERSION;
+        keyVersionMismatch = false;
+        status(`${t('statusManual', state.rows.length)}${formatDupSuffix(skipped)}`);
+        render();
+        saveDatasetState();
+      } else {
+        status(msg.failed ? t('statusManualFail') : '');
+      }
+    }
   });
 
   await initLicense((isProNow) => { pro = isProNow; render(); });
@@ -526,11 +734,21 @@ async function init() {
   try {
     const { settings, dataset } = await loadAndMigrate();
     state = { ...state, ...settings, ...dataset };
+    keyVersionMismatch = false;
     seen = new Set(state.rows.map(sig));
     lastBatchSigs = state.rows.map(sig);
     scrollOffset = state.rows.length;
     if (state.rows.length) {
-      status(t('statusRestored'));
+      if ((state.keyVersion ?? 1) !== KEY_VERSION && state.group) {
+        try {
+          const frameId = await resolveGroupFrameId(state.group);
+          const probe = await toTab({ type: 'extract', group: state.group }, frameId);
+          if (probe?.cols?.length && (await ensureCompatibleKeyVersion(probe))) saveDatasetState();
+        } catch {
+          // Si la pestaña actual no corresponde al dataset restaurado, se evaluará al paginar.
+        }
+      }
+      status(keyVersionMismatch ? t('warnKeyVersion') : t('statusRestored'));
       render();
       return;
     }

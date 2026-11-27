@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture iframe otro origen — ChalaScrape</title>
+</head>
+<body>
+  <h1>Página con iframe de otro origen</h1>
+  <p>Este bloque principal no tiene tablas.</p>
+  <iframe id="extFrame" width="640" height="320"></iframe>
+  <script>
+    const remote = new URLSearchParams(location.search).get('remote');
+    if (remote) document.getElementById('extFrame').src = remote;
+  </script>
+</body>
+</html>

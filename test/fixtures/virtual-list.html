@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture Lista Virtualizada — ChalaScrape</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; }
+    #viewport { height: 440px; overflow-y: auto; border: 1px solid #cbd5e1; position: relative; background: #fff; }
+    #spacer { position: relative; width: 100%; }
+    #window { position: absolute; left: 0; right: 0; top: 0; }
+    .vrow { height: 88px; box-sizing: border-box; padding: 10px 14px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+    .vtitle { font-weight: 700; }
+    .vprice { color: #0f766e; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Lista virtualizada (45 ítems, 42 únicos)</h1>
+  <div id="viewport">
+    <div id="spacer">
+      <div id="window"></div>
+    </div>
+  </div>
+  <script>
+    const ROW_H = 88;
+    const WINDOW_SIZE = 10;
+    // 45 ítems con 3 duplicados legítimos (índices 4==3, 19==18, 33==9) -> 42 únicos.
+    const DATA = Array.from({ length: 45 }, (_, i) => {
+      if (i === 4) return { name: 'Registro 4', val: '$40' };
+      if (i === 19) return { name: 'Registro 19', val: '$190' };
+      if (i === 33) return { name: 'Registro 10', val: '$100' };
+      return { name: `Registro ${i + 1}`, val: `$${(i + 1) * 10}` };
+    });
+
+    const viewport = document.getElementById('viewport');
+    const spacer = document.getElementById('spacer');
+    const win = document.getElementById('window');
+    spacer.style.height = `${DATA.length * ROW_H}px`;
+
+    // Reutiliza los mismos 10 nodos DOM simulando una ventana deslizante virtualizada.
+    for (let i = 0; i < WINDOW_SIZE; i++) {
+      const row = document.createElement('div');
+      row.className = 'vrow';
+      row.innerHTML = '<span class="vtitle"></span><span class="vprice"></span>';
+      win.appendChild(row);
+    }
+
+    function paint() {
+      const start = Math.min(Math.floor(viewport.scrollTop / ROW_H), DATA.length - WINDOW_SIZE);
+      win.style.transform = `translateY(${start * ROW_H}px)`;
+      [...win.children].forEach((node, idx) => {
+        const item = DATA[start + idx];
+        node.querySelector('.vtitle').textContent = item.name;
+        node.querySelector('.vprice').textContent = item.val;
+      });
+    }
+
+    paint();
+    viewport.addEventListener('scroll', paint);
+  </script>
+</body>
+</html>
