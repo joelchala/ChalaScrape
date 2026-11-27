@@ -22,24 +22,24 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 | Categoría | *Herramientas* (o *Flujo de trabajo y planificación*) |
 | Idioma | Español; añade inglés si el panel lo ofrece |
 | Icono de la tienda (128×128, con margen transparente) | `store/screenshots/icono-tienda-128.png` |
-| Capturas (1280×800) | `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(omitir `03-plan-pro.png` mientras la monetización esté apagada)* |
+| Capturas (1280×800) | `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(regeneradas sin insignias de plan antes de subir)* |
 | Mosaico promocional pequeño (440×280) | `store/screenshots/promo-440x280.png` |
 | Mosaico promocional grande / marquesina (1400×560) | `store/screenshots/destacada-1400x560.png` |
 | Sitio web oficial | `https://chaladev.site/` |
-| URL de asistencia | `https://chalascrape.vercel.app/privacy.html` (contacto: `info@chaladev.site`) |
+| URL de asistencia | `https://scrape.chaladev.site/privacy.html` (contacto: `info@chaladev.site`) |
 
 ## 3. Prácticas de privacidad (Privacy practices)
 
 - **Propósito único** y **justificación de cada permiso:** los textos en inglés de LISTING.md, sección 4.
   Chrome los pide por separado para `activeTab`, `scripting`, `sidePanel` y `storage`. No hay permisos de host.
 - **¿Usa código remoto?** No.
-- **Datos que se recopilan:** ninguno. En `v1.0.2` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y 100 % local: no transmite datos ni claves a ningún servidor.
+- **Datos que se recopilan:** ninguno. En `v1.1.0` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y 100 % local: no transmite datos ni claves a ningún servidor.
 - **Las tres certificaciones:** marcarlas (no se venden datos, no se usan fuera del propósito, no se usan para crédito).
-- **Política de privacidad:** `https://chalascrape.vercel.app/privacy.html`
+- **Política de privacidad:** `https://scrape.chaladev.site/privacy.html`
 
 ## 4. Distribución
 
-- **Pagos:** gratis, **sin compras dentro de la aplicación** (todas las funciones habilitadas gratis en `v1.0.2`).
+- **Pagos:** gratis, **sin compras dentro de la aplicación** (todas las funciones habilitadas gratis).
 - **Visibilidad:** pública. **Regiones:** todas.
 
 ## 5. Instrucciones de prueba (pestaña Cuenta / Test instructions)
@@ -50,7 +50,7 @@ Pegar las notas de certificación de LISTING.md, sección 7.
 
 - [ ] Hay cupo para un elemento nuevo (paso 0). Negado el 14/11/2026; ver Estado.
 - [ ] La cuenta de desarrollador tiene el correo de contacto verificado.
-- [ ] `chalascrape.vercel.app` sigue en línea durante la revisión.
+- [ ] `scrape.chaladev.site` sigue en línea durante la revisión.
 
 ## 7. Estado
 

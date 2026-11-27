@@ -4,6 +4,7 @@
 // Con LICENSE_KEY=<clave> prueba la activación contra el backend (SERVER en license.js) en vez de la clave de desarrollo.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 
 const [exe, extDir, workDir] = process.argv.slice(2);
@@ -67,8 +68,8 @@ const attach = async (targetId) => {
   await send('Runtime.enable', {}, sessionId);
   return sessionId;
 };
-const ev = async (sessionId, expression) => {
-  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+const ev = async (sessionId, expression, userGesture = false) => {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, sessionId);
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
 };
@@ -172,6 +173,23 @@ try {
     file = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.xlsx')));
     const xl = file ? fs.readFileSync(path.join(dlDir, file)) : Buffer.alloc(0);
     ok(xl[0] === 0x50 && xl[1] === 0x4B && xl.length > 5000, `modo gratuito: XLSX descargado (${file}, ${xl.length} bytes)`);
+    await ev(P, `document.getElementById('jsonBtn').click()`);
+    const jsonFile = await until(async () => fs.readdirSync(dlDir).find((f) => f.endsWith('.json')));
+    const jsonRows = jsonFile ? JSON.parse(fs.readFileSync(path.join(dlDir, jsonFile), 'utf8')) : [];
+    ok(Array.isArray(jsonRows) && jsonRows.length === wikiRows, `JSON descargado (${jsonFile}, ${jsonRows.length} filas)`);
+    const copyRect = await ev(P, `(() => {
+      const el = document.getElementById('copyBtn');
+      el.scrollIntoView();
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: copyRect.x, y: copyRect.y, button: 'left', clickCount: 1 }, P);
+    const copiedSt = await until(async () => {
+      const s = await ev(P, `document.getElementById('status').textContent`);
+      return new RegExp(`^Copiadas ${wikiRows} filas|^Copied ${wikiRows} rows`, 'i').test(s) ? s : null;
+    }, 5000) || await ev(P, `document.getElementById('status').textContent`);
+    ok(new RegExp(`^Copiadas ${wikiRows} filas|^Copied ${wikiRows} rows`, 'i').test(copiedSt), `copiar TSV al portapapeles (${copiedSt})`);
     const externalReqs = panelRequests.filter((u) => /^https?:/i.test(u));
     ok(externalReqs.length === 0, `modo gratuito: cero peticiones externas desde el panel (${externalReqs.length})`);
   } else {
@@ -217,8 +235,108 @@ try {
   const where = await ev(A.s, 'location.pathname').catch(() => '?');
   console.log('  panel:', JSON.stringify({ status: st.status, counts: st.counts }), 'página:', where);
   ok(parseInt(st.counts) >= 60 && /page-\d/.test(where), `paginación navega y acumula sin duplicar (${st.counts}, ${where})`);
-  const saved = await ev(P, `chrome.storage.local.get('data').then((d) => d.data.rows.length)`);
-  ok(saved === parseInt(st.counts), `acumulado en chrome.storage.local (${saved})`);
+  const saved = await ev(P, `new Promise((res, rej) => {
+    const req = indexedDB.open('ChalaScrapeDB', 1);
+    req.onsuccess = () => {
+      const db = req.result;
+      const g = db.transaction('dataset', 'readonly').objectStore('dataset').get('current');
+      g.onsuccess = () => { db.close(); res(g.result?.rows?.length || 0); };
+      g.onerror = () => { db.close(); rej(g.error); };
+    };
+    req.onerror = () => rej(req.error);
+  })`);
+  ok(saved === parseInt(st.counts), `acumulado en IndexedDB (${saved})`);
+  await ev(P, `(() => { const d = document.getElementById('dedupe'); d.checked = false; d.dispatchEvent(new Event('change')); })()`);
+  await sleep(200);
+  const storageCheck = await ev(P, `chrome.storage.local.get(['data', 'settings'])`);
+  ok(!storageCheck.data && storageCheck.settings?.dedupe === false, 'chrome.storage.local solo guarda settings (sin data)');
+
+  // --- Scroll infinito con "Quitar duplicados" apagado + confirmación al reactivar ---
+  const fixtureHtml = fs.readFileSync(path.join(extDir, 'test', 'infinite-scroll.html'), 'utf8');
+  const srv = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(fixtureHtml);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  try {
+    await ev(P, `document.getElementById('clearBtn').click()`);
+    await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000);
+    await ev(P, `document.getElementById('confirmOk').click()`);
+    await until(async () => (await ev(P, PANEL)).rows === 0 && !(await ev(P, `document.getElementById('confirmDlg').open`)), 5000);
+    const C = await openTab(`http://127.0.0.1:${port}/infinite-scroll.html`);
+    await click(extId, C);
+    st = await until(async () => { const v = await ev(P, PANEL); return v.rows === 10 ? v : null; }, 6000) || await ev(P, PANEL);
+    ok(st.rows === 10, `scroll infinito: detecta 10 filas iniciales (${st.rows})`);
+
+    await ev(P, `(() => {
+      const d = document.getElementById('dedupe');
+      d.checked = false;
+      d.dispatchEvent(new Event('change'));
+      const m = document.getElementById('mode');
+      m.value = 'scroll';
+      m.dispatchEvent(new Event('change'));
+      const dl = document.getElementById('delay');
+      dl.value = '1.5';
+      dl.dispatchEvent(new Event('input'));
+      document.getElementById('runBtn').click();
+    })()`);
+    await until(async () => {
+      const v = await ev(P, PANEL);
+      return !v.running && /^(Listo|Done):/i.test(v.status);
+    }, 30000, 300);
+    st = await ev(P, PANEL);
+    ok(parseInt(st.counts, 10) === 30,
+      `scroll infinito con dedupe=false acumula exactamente 30 filas sin multiplicar (${st.counts})`);
+
+    const idbScrollCount = await ev(P, `new Promise((res, rej) => {
+      const req = indexedDB.open('ChalaScrapeDB', 1);
+      req.onsuccess = () => {
+        const db = req.result;
+        const g = db.transaction('dataset', 'readonly').objectStore('dataset').get('current');
+        g.onsuccess = () => { db.close(); res(g.result?.rows?.length || 0); };
+        g.onerror = () => { db.close(); rej(g.error); };
+      };
+      req.onerror = () => rej(req.error);
+    })`);
+    ok(idbScrollCount === 30, `scroll infinito guardado en IndexedDB (${idbScrollCount})`);
+
+    // Cancelar confirmación en <dialog> al reactivar "Quitar duplicados": mantiene las 30 filas.
+    await ev(P, `(() => {
+      const d = document.getElementById('dedupe');
+      d.checked = true;
+      d.dispatchEvent(new Event('change'));
+    })()`);
+    ok(await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000),
+      'diálogo propio abierto al reactivar dedupe');
+    const cancelMsg = await ev(P, `document.getElementById('confirmMsg').textContent`);
+    await ev(P, `document.getElementById('confirmCancel').click()`);
+    await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 4000);
+    const cancelRes = await ev(P, `(async () => ({
+      checked: document.getElementById('dedupe').checked,
+      counts: document.getElementById('counts').textContent,
+      settings: await chrome.storage.local.get('settings'),
+    }))()`);
+    ok(Boolean(cancelMsg) && cancelRes.checked && cancelRes.settings?.settings?.dedupe === true &&
+      parseInt(cancelRes.counts, 10) === 30,
+      `cancelar diálogo dedupe mantiene 30 filas (${cancelRes.counts})`);
+
+    // Aceptar confirmación en <dialog> al reactivar "Quitar duplicados": depura a 26 filas únicas.
+    await ev(P, `(() => {
+      const d = document.getElementById('dedupe');
+      d.checked = false;
+      d.dispatchEvent(new Event('change'));
+      d.checked = true;
+      d.dispatchEvent(new Event('change'));
+    })()`);
+    await until(() => ev(P, `document.getElementById('confirmDlg').open`), 4000);
+    await ev(P, `document.getElementById('confirmOk').click()`);
+    await until(async () => !(await ev(P, `document.getElementById('confirmDlg').open`)), 4000);
+    const acceptCounts = await ev(P, `document.getElementById('counts').textContent`);
+    ok(parseInt(acceptCounts, 10) === 26, `aceptar diálogo dedupe depura a 26 filas únicas (${acceptCounts})`);
+  } finally {
+    srv.close();
+  }
 } catch (e) {
   ok(false, 'excepción: ' + e.message);
 }

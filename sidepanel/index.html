@@ -20,6 +20,7 @@
         <button id="cycleBtn" type="button" data-i18n="cycle"></button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
+      <progress id="exportProgress" max="100" value="0" hidden></progress>
     </section>
 
     <section class="card">
@@ -44,6 +45,10 @@
 
     <section class="card">
       <h2><span data-i18n="preview"></span> <span id="counts" class="counter"></span></h2>
+      <label class="toggle">
+        <input id="dedupe" type="checkbox" checked>
+        <span data-i18n="dedupe"></span>
+      </label>
       <p id="empty" class="muted" data-i18n="empty"></p>
       <div id="tableWrap" class="table-wrap" tabindex="0">
         <table id="grid"><thead></thead><tbody></tbody></table>
@@ -55,6 +60,8 @@
   <footer>
     <button id="csvBtn" class="primary" type="button" data-i18n="exportCsv"></button>
     <button id="xlsxBtn" type="button"><span data-i18n="exportXlsx"></span> <span class="pro-tag">PRO</span></button>
+    <button id="jsonBtn" type="button" data-i18n="exportJson"></button>
+    <button id="copyBtn" type="button" data-i18n="copyTsv"></button>
     <button id="clearBtn" class="ghost" type="button" data-i18n="clear"></button>
   </footer>
 
@@ -79,6 +86,15 @@
     </div>
     <p id="licMsg" role="alert"></p>
     <button id="licClose" class="ghost" type="button" data-i18n="close"></button>
+  </dialog>
+
+  <dialog id="confirmDlg" aria-labelledby="confirmTitle" aria-describedby="confirmMsg">
+    <h2 id="confirmTitle" data-i18n="confirmTitle"></h2>
+    <p id="confirmMsg" class="muted"></p>
+    <div class="row confirm-actions">
+      <button id="confirmOk" class="primary" type="button" data-i18n="confirmOk"></button>
+      <button id="confirmCancel" class="ghost" type="button" data-i18n="confirmCancel"></button>
+    </div>
   </dialog>
 
   <script src="../lib/xlsx.full.min.js"></script>

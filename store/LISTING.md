@@ -20,12 +20,12 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 - **Categoría:** Productividad (*Productivity*).
 - **Contenido para adultos (Mature):** No.
-- **URL del sitio web:** `https://chalascrape.vercel.app`
+- **URL del sitio web:** `https://scrape.chaladev.site`
 - **Contacto de soporte:** `info@chaladev.site`
 
 ## 4. Privacidad
 
-**URL de la política de privacidad:** `https://chalascrape.vercel.app/privacy.html`
+**URL de la política de privacidad:** `https://scrape.chaladev.site/privacy.html`
 
 **Descripción de propósito único (Single purpose):**
 
@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 **Uso de datos:**
 
-- En `v1.0.2` (`MONETIZATION_ENABLED = false`), la extensión **no recopila ni transmite ningún dato**: el procesamiento ocurre 100 % en el navegador y no hay llamadas de red.
+- En `v1.1.0` (`MONETIZATION_ENABLED = false`), la extensión **no recopila ni transmite ningún dato**: el procesamiento ocurre 100 % en el navegador y no hay llamadas de red.
 - **No marques** *Website content*, *Authentication information*, historial, actividad, ubicación ni información personal.
 
 Certifica las tres declaraciones (no se venden datos, no se usan para fines ajenos al propósito, no se usan para solvencia crediticia).
@@ -54,7 +54,7 @@ Certifica las tres declaraciones (no se venden datos, no se usan para fines ajen
 - **Nombre** (viene del manifest): ChalaScrape: datos web a Excel y CSV
 - **Descripción corta** (viene del manifest): Extrae tablas, listas y tarjetas de cualquier web a Excel (.xlsx) o CSV con un clic. Tus datos se procesan en tu navegador.
 - **Logo (300×300):** `store/screenshots/logo-300x300.png`
-- **Capturas (1280×800):** `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(no subir `03-plan-pro.png` en modo gratuito)*
+- **Capturas (1280×800):** `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(regenerar sin insignias previas antes de publicar)*
 - **Mosaico promocional pequeño (440×280):** `store/screenshots/promo-440x280.png`
 - **Mosaico promocional grande / destacada (1400×560):** `store/screenshots/destacada-1400x560.png`
 - **Términos de búsqueda:** `extraer datos web`, `web scraper`, `exportar a excel`, `tabla a csv`, `extraer tabla`
@@ -71,8 +71,8 @@ QUÉ HACE
 • Resalta en la página el bloque detectado. Con «Cambiar selección» alternas entre los grupos que encontró.
 • Extrae el texto visible, los enlaces y las direcciones de las imágenes.
 • Vista previa en el panel lateral: renombra columnas y elimina las que no necesites antes de exportar.
-• Exporta filas ilimitadas a CSV (UTF-8, compatible con Excel: conserva tildes y ñ) y a Excel (.xlsx) nativo.
-• Paginación automática: selecciona el botón «Siguiente» de la página o activa el scroll infinito, y la extensión va acumulando las filas.
+• Exporta filas ilimitadas a CSV (UTF-8, compatible con Excel: conserva tildes y ñ), Excel (.xlsx), JSON y copia directa al portapapeles (TSV).
+• Paginación automática: selecciona el botón «Siguiente» de la página o activa el scroll infinito, y la extensión va acumulando las filas (con opción de conservar o quitar duplicados).
 
 PRIVACIDAD
 • Procesamiento 100 % local en tu navegador. No envía ni guarda datos en ningún servidor.
@@ -83,7 +83,7 @@ LO QUE DEBES SABER
 • Tú decides qué páginas extraer. Respeta los términos de uso de cada sitio y las leyes de protección de datos que te apliquen.
 • Las páginas internas del navegador y las tiendas de extensiones no se pueden leer.
 
-Política de privacidad: https://chalascrape.vercel.app/privacy.html
+Política de privacidad: https://scrape.chaladev.site/privacy.html
 ```
 
 ## 6. Ficha de la tienda — English
@@ -103,8 +103,8 @@ WHAT IT DOES
 • Highlights the detected block on the page. "Change selection" cycles through the groups it found.
 • Extracts visible text, links and image URLs.
 • Preview in the side panel: rename columns and delete the ones you do not need before exporting.
-• Exports unlimited rows to CSV (UTF-8, Excel-compatible, keeps accented characters) and native Excel (.xlsx).
-• Auto-pagination: select the page's "Next" button or turn on infinite scroll, and the extension keeps collecting rows.
+• Exports unlimited rows to CSV (UTF-8, Excel-compatible, keeps accented characters), native Excel (.xlsx), JSON, and direct clipboard copy (TSV).
+• Auto-pagination: select the page's "Next" button or turn on infinite scroll, and the extension keeps collecting rows (with an option to remove or keep duplicates).
 
 PRIVACY
 • 100% local in your browser. Zero data is transmitted to any server.
@@ -115,25 +115,25 @@ GOOD TO KNOW
 • You decide which pages to extract. Respect each site's terms of use and the data-protection laws that apply to you.
 • Internal browser pages and extension stores cannot be read.
 
-Privacy policy: https://chalascrape.vercel.app/privacy.html
+Privacy policy: https://scrape.chaladev.site/privacy.html
 ```
 
 ## 7. Notas para certificación (pegar en inglés)
 
 ```
-No account, credentials, or payments are needed. ChalaScrape v1.0.2 is 100% free with all features unlocked and runs 100% locally in the browser.
+No account, credentials, or payments are needed. ChalaScrape v1.1.0 is 100% free with all features unlocked and runs 100% locally in the browser.
 
 How to test:
 1. Open any page with a table or a listing, for example https://books.toscrape.com/ or a Wikipedia article with a table.
 2. Click the ChalaScrape toolbar icon. The side panel opens, the repeating data is outlined in cyan on the page and its rows appear in the preview table.
 3. Click "Change selection" to cycle through other groups detected on the same page.
 4. Rename a column by typing in its header, or remove one with the × button.
-5. Click "Export CSV" or "Export Excel" to download all detected rows locally without limits.
-6. Optionally test "Auto-pagination" ("Next" button selection or infinite scroll).
+5. Click "Export CSV", "Export Excel", "Export JSON", or "Copy" (TSV) to export all detected rows locally without limits.
+6. Optionally test "Auto-pagination" ("Next" button selection or infinite scroll) and the "Remove duplicates" toggle.
 
 Permissions: only activeTab, scripting, sidePanel and storage. No host permissions and no content scripts declared in the manifest; the detector script is injected into a tab only after the user clicks the toolbar icon on it.
 
-Server dependency / network traffic: none. All extraction, pagination and file generation happen locally in the browser with zero network requests.
+Server dependency / network traffic: none. All extraction, pagination, local IndexedDB storage and file generation happen locally in the browser with zero network requests.
 
 Remote code: none. lib/xlsx.full.min.js is the unmodified SheetJS Community Edition 0.20.3 library (Apache-2.0), bundled locally to build the .xlsx and .csv files.
 
@@ -142,29 +142,21 @@ Data: no analytics, no ads, no personal data collected or transmitted.
 
 ## 8. Antes de pulsar «Publicar»
 
-- [x] El zip se genera con `scripts/pack.ps1` y la extensión extraída del zip pasa `test/e2e.mjs` en Edge (14/11/2026).
-- [x] La política de privacidad está en línea en `https://chalascrape.vercel.app/privacy.html`.
-- [x] El plan Pro se puede comprar: PayPal en modo Live a US$9.99. Verificado contra PayPal sin cobrar; **no se ha hecho una compra real**.
-- [ ] El buzón `info@chaladev.site` recibe correo (es el contacto de soporte y de reembolsos).
-- [ ] `chalascrape.vercel.app` estará en línea durante toda la revisión.
+- [x] El zip se genera con `scripts/pack.ps1` y la extensión extraída del zip pasa `test/e2e.mjs` en Chrome/Edge.
+- [x] La política de privacidad está en línea en `https://scrape.chaladev.site/privacy.html`.
+- [ ] El buzón `info@chaladev.site` recibe correo (contacto de soporte).
+- [ ] `scrape.chaladev.site` estará en línea durante toda la revisión.
 - [ ] La ficha no menciona otros navegadores ni otras tiendas.
 
 ## 9. Estado del envío
 
 - **Publicada:** versión **1.0.1** publicada en Microsoft Edge Add-ons (`onapjfkfnjifcegfkcdnjdobfddmddgi`) y enviada a Mozilla Firefox AMO (`3141737`). URL: `https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi`.
 - **Store ID:** `0RDCKC32CR7V` · **CRX ID:** `onapjfkfnjifcegfkcdnjdobfddmddgi` · **Product ID:** `b99d44ce-b19b-4c06-a5f2-9b1657ae771d`
-- **URL pública:** disponible cuando se publique. Será `https://microsoftedge.microsoft.com/addons/detail/onapjfkfnjifcegfkcdnjdobfddmddgi`.
-- **Lo enviado:** categoría Productivity, visibilidad Public en 241 mercados, idiomas español e inglés, dato declarado «Authentication information», y las notas de certificación de la sección 7 con la opción «Yes, I need to provide credentials, accounts, or other info for testers».
-- **Borrador creado:** 14/11/2026, con el paquete `ChalaScrape-1.0.0.zip`.
-- Durante la revisión: mantener en línea `https://chalascrape.vercel.app` (tienda y política de privacidad).
-- Al publicarse: anotar aquí la fecha y confirmar la URL.
+- **Borrador original:** 14/11/2026 (`1.0.0`).
+- **Pendiente de publicación:** `1.1.0` (modo 100 % gratuito y 100 % local, sin cobros ni envío de datos).
 
-## 10. Versión 1.0.1 (preparada, sin enviar)
+## 10. Publicar versión actual (`1.1.0`)
 
-- `dist/ChalaScrape-1.0.1.zip` generado el 14/11/2026. Único cambio: `SERVER` apunta a `https://scrape.chaladev.site` (mismo proyecto de Vercel; `chalascrape.vercel.app` sigue activo para la 1.0.0).
-- **Al lanzarla:**
-  1. Cambiar `chalascrape.vercel.app` por `scrape.chaladev.site` en `server/public/privacy.html` (texto de la sección 3) y en la URL de política de la ficha de cada tienda; subir y esperar el despliegue.
-  2. Subir el ZIP: en Edge, entrar al elemento y **Update**; para Chrome es la versión inicial.
-  3. Repetir las notas de certificación con el dominio nuevo.
-  4. Probar con `LICENSE_KEY=<clave real> node test/e2e.mjs …`.
-- No lanzar antes de que Edge termine la revisión de la 1.0.0.
+1. Verifica que `https://scrape.chaladev.site/` y `https://scrape.chaladev.site/privacy.html` están actualizados en Vercel (modo gratuito, sin cobros).
+2. Genera los paquetes con `scripts\pack.ps1` (`dist/ChalaScrape-1.1.0.zip` y `dist/ChalaScrape-1.1.0-firefox.zip`).
+3. Sube el ZIP en Edge Add-ons (**Update**), Firefox AMO (`-firefox.zip`) y Chrome Web Store cuando haya cupo, pegando las notas de certificación de la sección 7.

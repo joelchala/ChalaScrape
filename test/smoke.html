@@ -55,14 +55,29 @@
     },
     storage: {
       local: {
-        get: async (k) => ({ [k]: store[k] }),
+        get: async (k) => {
+          if (Array.isArray(k)) {
+            const out = {};
+            for (const key of k) if (key in store) out[key] = structuredClone(store[key]);
+            return out;
+          }
+          return k ? { [k]: structuredClone(store[k]) } : structuredClone(store);
+        },
         set: async (o) => { Object.assign(store, structuredClone(o)); },
-        remove: async (k) => { delete store[k]; },
+        remove: async (k) => {
+          for (const key of (Array.isArray(k) ? k : [k])) delete store[key];
+        },
       },
       session: { get: async () => ({ clickedTab: 1 }) },
     },
     tabs: { query: async () => [{ id: 1 }], get: async () => ({ status: 'complete' }) },
   };
+
+  // Limpia IndexedDB previo para iniciar cada corrida de smoke desde cero.
+  await new Promise((res) => {
+    const req = indexedDB.deleteDatabase('ChalaScrapeDB');
+    req.onsuccess = req.onerror = req.onblocked = res;
+  });
 
   // ---------- Carga del detector y del panel ----------
   await new Promise((res, rej) => {
@@ -73,7 +88,18 @@
   const html = await (await fetch('../sidepanel/index.html')).text();
   frame.srcdoc = html.replace('<head>', `<head><base href="../sidepanel/"><script>
     window.chrome = parent.chrome;
-    window.confirm = () => true;
+    parent.copiedTexts = [];
+    document.execCommand = (cmd) => {
+      if (cmd !== 'copy') return false;
+      const active = document.activeElement;
+      const val = active?.tagName === 'TEXTAREA' ? active.value : document.querySelector('textarea')?.value;
+      if (typeof val === 'string') parent.copiedTexts.push(val);
+      return true;
+    };
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (t) => { parent.copiedTexts.push(t); } },
+      configurable: true,
+    });
     URL.createObjectURL = (b) => { parent.lastBlob = b; return 'about:blank#'; };
     HTMLAnchorElement.prototype.click = () => {};
   <\/script>`);
@@ -102,7 +128,9 @@
     ok(document.querySelector('#people').dataset.chalascrape === 'container', 'resaltado del contenedor en la página');
     ok([...doc.querySelectorAll('[data-i18n]')].every((e) => e.textContent.trim()), 'i18n: ninguna clave vacía');
 
+    window.lastBlob = null;
     p('csvBtn').click();
+    ok(await until(() => window.lastBlob?.type?.includes('text/csv')), 'CSV generado');
     let csv = await csvText();
     ok(csv.charCodeAt(0) === 0xFEFF, 'CSV con BOM UTF-8');
     ok(csv.includes('País') && csv.includes('Año 1-0'), 'CSV conserva tildes y ñ');
@@ -111,8 +139,10 @@
       ok(p('planBtn').hidden, 'modo gratuito: botón de plan oculto');
       ok(csv.trim().split('\r\n').length === 61, `modo gratuito: CSV exporta las 60 filas (${csv.trim().split('\r\n').length - 1})`);
       ok(!p('status').textContent.includes('50'), 'modo gratuito: sin aviso de límite Free');
+      window.lastBlob = null;
       p('xlsxBtn').click();
       ok(!p('licenseDlg').open, 'modo gratuito: Excel no abre modal de licencia');
+      ok(await until(() => window.lastBlob?.type?.includes('spreadsheetml')), 'modo gratuito: Excel descargado');
     } else {
       ok(csv.trim().split('\r\n').length === 51, `Free: CSV limitado a 50 filas (${csv.trim().split('\r\n').length - 1})`);
       ok(p('status').textContent.includes('50'), 'aviso de límite Free');
@@ -141,9 +171,25 @@
     p('runBtn').click();
     ok(await until(() => p('status').textContent.startsWith('Listo'), 15000), 'paginación termina sola al deshabilitarse el botón');
     ok(p('counts').textContent.startsWith('120 '), `paginación acumula 2 páginas sin duplicar: ${p('counts').textContent}`);
-    ok(store.data?.rows.length === 120, 'acumulado guardado en chrome.storage.local');
+    const idbCount = await new Promise((res, rej) => {
+      const req = indexedDB.open('ChalaScrapeDB', 1);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('dataset', 'readonly');
+        const g = tx.objectStore('dataset').get('current');
+        g.onsuccess = () => { db.close(); res(g.result?.rows?.length || 0); };
+        g.onerror = () => { db.close(); rej(g.error); };
+      };
+      req.onerror = () => rej(req.error);
+    });
+    ok(idbCount === 120 && !store.data, `acumulado guardado en IndexedDB (${idbCount}) y sin data en storage.local`);
 
+    window.lastBlob = null;
     p('xlsxBtn').click();
+    ok(await until(() => {
+      const b = window.lastBlob;
+      return b && b.type.includes('spreadsheetml');
+    }), 'XLSX generado');
     const buf = new Uint8Array(await window.lastBlob.arrayBuffer());
     const book = frame.contentWindow.XLSX.read(buf, { type: 'array' }); // el Uint8Array es de otro realm: hay que indicar el tipo
     const sheetRows = frame.contentWindow.XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1 });
@@ -154,10 +200,36 @@
     first.dispatchEvent(new Event('change'));
     doc.querySelectorAll('.col-del')[1].click();
     ok(heads().join('|') === 'Cliente|País', `renombrar y eliminar columna: ${heads().join('|')}`);
+    window.lastBlob = null;
     p('csvBtn').click();
+    ok(await until(() => window.lastBlob?.type?.includes('text/csv')), 'CSV Pro generado');
     csv = await csvText();
     ok(csv.startsWith('﻿Cliente,País\r\n') && csv.trim().split('\r\n').length === 121, 'CSV Pro refleja columnas editadas y todas las filas');
 
+    window.lastBlob = null;
+    p('jsonBtn').click();
+    ok(await until(() => window.lastBlob?.type?.includes('application/json')), 'JSON generado');
+    const jsonArr = JSON.parse(await window.lastBlob.text());
+    ok(jsonArr.length === 120 && 'Cliente' in jsonArr[0] && 'País' in jsonArr[0], `JSON exportado (${jsonArr.length} objetos)`);
+
+    p('copyBtn').click();
+    ok(await until(() => window.copiedTexts.length > 0 && p('status').textContent.includes('120')), 'estado de copia actualizado');
+    ok(/^Cliente\tPaís\r?\n/.test(window.copiedTexts[0]), 'TSV copiado al portapapeles');
+
+    // Interruptor "Quitar duplicados": apagado guarda setting; al reactivar pide confirmación en <dialog>.
+    p('dedupe').checked = false;
+    p('dedupe').dispatchEvent(new Event('change'));
+    ok(await until(() => store.settings?.dedupe === false), 'preferencia dedupe=false guardada en storage.local');
+    p('dedupe').checked = true;
+    p('dedupe').dispatchEvent(new Event('change'));
+    ok(await until(() => p('confirmDlg').open), 'diálogo propio abierto al reactivar dedupe');
+    p('confirmOk').click();
+    ok(await until(() => !p('confirmDlg').open && store.settings?.dedupe === true), 'preferencia dedupe=true guardada tras confirmar');
+
+    p('cycleBtn').click();
+    ok(await until(() => p('confirmDlg').open), 'diálogo propio abierto al descartar acumulado');
+    p('confirmOk').click();
+    ok(await until(() => !p('confirmDlg').open), 'diálogo propio cerrado tras aceptar');
     for (let i = 0; i < 12 && !heads().includes('title'); i++) {
       p('cycleBtn').click();
       await new Promise((r) => setTimeout(r, 150));
@@ -166,7 +238,9 @@
     ok(heads().join('|') === 'card (imagen)|title|title (enlace)|price|sku', `columnas de tarjetas: ${heads().join('|')}`);
     const cells = [...doc.querySelectorAll('#grid tbody tr:first-child td')].map((td) => td.textContent);
     ok(cells[0] === location.origin + '/img/1.png' && cells[2] === location.origin + '/p/1', 'URLs absolutas de imagen y enlace');
+    window.lastBlob = null;
     p('csvBtn').click();
+    ok(await until(() => window.lastBlob?.type?.includes('text/csv')), 'CSV de tarjetas generado');
     csv = await csvText();
     ok(csv.includes("'=SUM(1,2)") && csv.includes(',-5.00,'), 'CSV neutraliza fórmulas sin tocar números negativos');
   } catch (e) {

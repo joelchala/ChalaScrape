@@ -6,9 +6,9 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 | Carpeta | Qué es |
 |---|---|
-| `manifest.json`, `background.js` | Manifest V3 (`v1.0.2`) y service worker. Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
+| `manifest.json`, `background.js` | Manifest V3 (`v1.1.0`) y service worker. Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
 | `content/` | Detector de patrones repetitivos, resaltado y extracción (`detector.js`, `overlay.css`). Se inyecta bajo demanda. |
-| `sidepanel/` | Panel lateral: configuración (`config.js`), vista previa editable, paginación, exportación y módulo de licencias inactivo (`index.html`, `styles.css`, `app.js`, `license.js`). |
+| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), vista previa editable, paginación y licencias inactivas (`index.html`, `styles.css`, `app.js`, `license.js`). |
 | `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
 | `lib/` | SheetJS 0.20.3 (`xlsx.full.min.js`), incluido localmente. |
 | `_locales/` | Español (`es`, por defecto) e inglés (`en`). |
@@ -17,26 +17,26 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 | `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
 | `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
 | `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `monetization.test.mjs`, `smoke.html`, `demo.html`). No van en el ZIP de la tienda. |
+| `test/` | Pruebas (`e2e.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
 
 ## Cargar la extensión
 
 1. **Chrome / Edge:** abre `chrome://extensions` (o `edge://extensions`), activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y elige la raíz de este repositorio.
-2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.0.2-firefox.zip`.
+2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.1.0-firefox.zip`.
 3. Abre una página con un listado y haz clic en el icono de ChalaScrape.
 
 ## Estado y tiendas
 
-- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.0.2` lista para actualizar) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
-- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.0.2.zip`)*.
+- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.1.0` en desarrollo) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
+- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.1.0.zip`)*.
 - **Mozilla Firefox Add-ons (AMO):** envío registrado en revisión (`chalascrape`, ID `3141737`, `chalascrape@chaladev.site`, `sidebar_action`).
 - **Chrome Web Store:** en espera por límite de cupo de publicaciones en la cuenta. Detalle en [store/LISTING.md](store/LISTING.md) y [store/CHROME.md](store/CHROME.md).
 - **Sitio oficial (Suite Chala):** [chaladev.site](https://chaladev.site/) · **Contacto:** [info@chaladev.site](mailto:info@chaladev.site)
-- **Versión `1.0.2`** (modo 100 % gratuito y 100 % local): detalle en [store/LISTING.md](store/LISTING.md).
+- **Versión `1.1.0`** (modo 100 % gratuito y 100 % local): incluye copia TSV al portapapeles, exportación JSON, interruptor «Quitar duplicados», almacenamiento de filas en IndexedDB con migración automática y exportación por lotes con barra de progreso.
 
 ## Modo gratuito e interruptor de monetización
 
-- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx` y CSV) y **cero llamadas de red** desde la extensión.
+- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx`, CSV, JSON y TSV) y **cero llamadas de red** desde la extensión.
 - El código de licencias/PayPal en `sidepanel/license.js` y `server/` se conserva intacto pero inactivo. Si en el futuro se habilita (`MONETIZATION_ENABLED = true`), reactiva los planes Free/Pro (tope `FREE_ROWS = 50` en CSV y licencia de pago único vía PayPal).
 
 ## Reactivar monetización
@@ -73,6 +73,15 @@ node server/test.mjs
 
 # Interruptor de monetización y auditoría de paquetes ZIP
 node test/monetization.test.mjs
+
+# Persistencia IndexedDB y migración desde storage.local
+node test/storage.test.mjs
+
+# Exportación (TSV, JSON, XLSX >50k y portapapeles)
+node test/export.test.mjs
+
+# Selección incremental en scroll infinito
+node test/scroll.test.mjs
 
 # Extensión real en un navegador con perfil temporal
 node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"

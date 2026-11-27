@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture de scroll infinito — ChalaScrape</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 15px/1.4 system-ui, sans-serif; background: #f8fafc; }
+    #feed { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+    .item { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; min-height: 110px; }
+    .name { display: block; font-weight: 700; color: #0f172a; }
+    .price { color: #0f766e; font-weight: 600; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Catálogo con scroll infinito</h1>
+  <ul id="feed"></ul>
+  <p id="status">Mostrando 10 de 30</p>
+  <script>
+    // Lotes acumulativos con duplicados legítimos dentro del lote y entre lotes (26 únicos, 30 totales).
+    const BATCHES = [
+      [
+        ['Producto 1', '$10'], ['Café Molido 250g', '$12'], ['Café Molido 250g', '$12'],
+        ['Producto 4', '$14'], ['Producto 5', '$15'], ['Producto 6', '$16'],
+        ['Producto 7', '$17'], ['Producto 8', '$18'], ['Producto 9', '$19'], ['Producto 10', '$20'],
+      ],
+      [
+        ['Producto 11', '$21'], ['Té Verde', '$9'], ['Té Verde', '$9'],
+        ['Café Molido 250g', '$12'], ['Producto 15', '$25'], ['Producto 16', '$26'],
+        ['Producto 17', '$27'], ['Producto 18', '$28'], ['Producto 19', '$29'], ['Producto 20', '$30'],
+      ],
+      [
+        ['Producto 21', '$31'], ['Producto 22', '$32'], ['Producto 23', '$33'],
+        ['Té Verde', '$9'], ['Producto 25', '$35'], ['Producto 26', '$36'],
+        ['Producto 27', '$37'], ['Producto 28', '$38'], ['Producto 29', '$39'], ['Producto 30', '$40'],
+      ],
+    ];
+
+    const feed = document.getElementById('feed');
+    const st = document.getElementById('status');
+    let nextBatch = 0;
+
+    function appendBatch() {
+      if (nextBatch >= BATCHES.length) return;
+      for (const [name, price] of BATCHES[nextBatch++]) {
+        const li = document.createElement('li');
+        li.className = 'item';
+        li.innerHTML = `<span class="name">${name}</span><span class="price">${price}</span>`;
+        feed.appendChild(li);
+      }
+      st.textContent = `Mostrando ${feed.children.length} de 30`;
+    }
+
+    appendBatch();
+    window.addEventListener('scroll', () => {
+      if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 40) {
+        appendBatch();
+      }
+    });
+  </script>
+</body>
+</html>

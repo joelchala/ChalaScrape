@@ -36,6 +36,12 @@ try {
   if ($licensePatched -eq $licenseRaw -or $licensePatched.Contains('CHALA-DEV-2026')) {
     throw 'No se pudo neutralizar DEV_KEY en sidepanel/license.js al empaquetar'
   }
+  if (-not $monetizationEnabled) {
+    $licensePatched = [regex]::Replace($licensePatched, "const\s+SERVER\s*=\s*'[^']*';", "const SERVER = '';")
+    if ($licensePatched.Contains('scrape.chaladev.site') -or $licensePatched.Contains('chalascrape.vercel.app')) {
+      throw 'La URL del servidor de licencias aún aparece en sidepanel/license.js con monetización apagada'
+    }
+  }
   [System.IO.File]::WriteAllText($licensePath, $licensePatched, [System.Text.UTF8Encoding]::new($false))
 
   Remove-Item $zip -ErrorAction SilentlyContinue

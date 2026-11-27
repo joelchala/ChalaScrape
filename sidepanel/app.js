@@ -1,26 +1,72 @@
 // ChalaScrape — panel lateral: vista previa editable, paginación automática y exportación.
 import { MONETIZATION_ENABLED } from './config.js';
+import {
+  EXPORT_CHUNK_SIZE,
+  buildCsvAsync,
+  buildJsonAsync,
+  buildTsvAsync,
+  buildXlsxAsync,
+  copyTextToClipboard,
+  needsLargeExportConfirm,
+} from './export.js';
 import { initLicense, isPro, openLicense } from './license.js';
+import { selectScrollRows } from './scroll.js';
+import { clearDataset, loadAndMigrate, saveDataset, saveSettings } from './storage.js';
 
 const FREE_ROWS = 50;     // tope de filas por archivo en el plan Free
 const PREVIEW_ROWS = 100; // filas que se pintan en la vista previa
-const XLSX_CELL_MAX = 32767; // límite de Excel por celda
 
 const t = (k, ...subs) => chrome.i18n.getMessage(k, subs.map(String));
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Todo el estado persistente vive en chrome.storage.local bajo "data".
-// shortcut: storage.local tiene cupo de ~10 MB; pasar a IndexedDB si los datasets crecen más.
-let state = { cols: [], rows: [], hidden: [], group: null, next: null, mode: 'next', delay: 2, acc: false };
+// Las filas viven en IndexedDB (storage.js) y las preferencias en chrome.storage.local.
+let state = {
+  cols: [],
+  rows: [],
+  hidden: [],
+  group: null,
+  next: null,
+  mode: 'next',
+  delay: 2,
+  dedupe: true,
+  acc: false,
+};
 let pro = isPro();
 let tabId = null;
 let running = false;
+let exporting = false;
 let seen = new Set(); // firmas de filas ya acumuladas (evita duplicados entre páginas / scrolls)
+let lastBatchSigs = [];
+let scrollOffset = 0;
 let headKey = null;
+let saveQueue = Promise.resolve();
 
 const status = (text) => { $('status').textContent = text; };
-const save = () => chrome.storage.local.set({ data: state }).catch(() => status(t('errStorage')));
+
+// Muestra un mensaje claro si IndexedDB o storage.local alcanza su límite de cuota.
+function handleStorageError(err) {
+  status(t(err?.code === 'QUOTA' ? 'errQuota' : 'errStorage'));
+}
+
+// Persiste el dataset en IndexedDB en orden secuencial para evitar carreras entre páginas.
+function saveDatasetState() {
+  const snapshot = {
+    cols: state.cols,
+    rows: state.rows,
+    hidden: state.hidden,
+    group: state.group,
+    next: state.next,
+    acc: state.acc,
+  };
+  saveQueue = saveQueue.then(() => saveDataset(snapshot)).catch(handleStorageError);
+  return saveQueue;
+}
+
+// Persiste únicamente las preferencias livianas del panel en chrome.storage.local.
+function saveSettingsState() {
+  return saveSettings({ mode: state.mode, delay: state.delay, dedupe: state.dedupe }).catch(handleStorageError);
+}
 
 // ---------- Comunicación con la pestaña (vía background.js) ----------
 
@@ -57,24 +103,54 @@ function uniqueName(name) {
 }
 
 // Integra una extracción { cols, rows } alineando por clave de columna. Devuelve cuántas filas nuevas entraron.
-function merge(res, replace = false) {
+function merge(res, replace = false, { scroll = false } = {}) {
   if (replace) {
     Object.assign(state, { cols: [], rows: [], hidden: [], acc: false });
     seen = new Set();
+    lastBatchSigs = [];
+    scrollOffset = 0;
   }
   const map = res.cols.map((c) => {
     if (state.hidden.includes(c.key)) return -1;
     const i = state.cols.findIndex((x) => x.key === c.key);
     return i >= 0 ? i : state.cols.push({ key: c.key, name: uniqueName(c.name) }) - 1;
   });
-  const fresh = [];
+
+  const mapped = [];
   for (const src of res.rows) {
     const row = Array(state.cols.length).fill('');
     src.forEach((v, j) => { if (map[j] >= 0) row[map[j]] = v; });
     const s = sig(row);
-    // Solo se descarta lo ya visto en extracciones anteriores; los duplicados dentro de una misma página se conservan.
-    if (s && !seen.has(s)) fresh.push([row, s]);
+    if (s) mapped.push([row, s]);
   }
+
+  let candidate = mapped;
+  if (!replace && scroll) {
+    const selected = selectScrollRows(mapped, scrollOffset, lastBatchSigs);
+    scrollOffset = selected.nextOffset;
+    lastBatchSigs = selected.nextSigs;
+    candidate = selected.items;
+  } else {
+    const sigs = mapped.map(([, s]) => s);
+    // En paginación por botón con "Quitar duplicados" apagado, corta si la página repite exactamente el lote previo.
+    if (!replace && !state.dedupe && sigs.length === lastBatchSigs.length &&
+      sigs.every((x, i) => x === lastBatchSigs[i])) {
+      return 0;
+    }
+    scrollOffset = mapped.length;
+    lastBatchSigs = sigs;
+  }
+
+  // En reemplazo o modo "next" con dedupe=true conserva duplicados legítimos dentro del mismo lote nuevo.
+  const fresh = [];
+  for (const [row, s] of candidate) {
+    if (state.dedupe) {
+      if (!seen.has(s)) fresh.push([row, s]);
+    } else {
+      fresh.push([row, s]);
+    }
+  }
+
   for (const [row, s] of fresh) {
     state.rows.push(row);
     seen.add(s);
@@ -82,16 +158,64 @@ function merge(res, replace = false) {
   return fresh.length;
 }
 
+// Elimina filas repetidas ya presentes cuando el usuario reactiva "Quitar duplicados".
+function dedupeExistingRows() {
+  const nextRows = [];
+  const nextSeen = new Set();
+  for (const row of state.rows) {
+    const s = sig(row);
+    if (!s || nextSeen.has(s)) continue;
+    nextSeen.add(s);
+    nextRows.push(row);
+  }
+  state.rows = nextRows;
+  seen = nextSeen;
+}
+
 function deleteCol(i) {
   state.hidden.push(state.cols[i].key);
   state.cols.splice(i, 1);
   state.rows.forEach((r) => r.splice(i, 1));
-  seen = new Set(state.rows.map(sig));
+  if (state.dedupe) dedupeExistingRows();
+  else seen = new Set(state.rows.map(sig));
   render();
-  save();
+  saveDatasetState();
 }
 
-const okToDiscard = () => !state.acc || confirm(t('confirmReplace'));
+// Muestra el modal propio de confirmación y resuelve con true si el usuario acepta o false si cancela.
+function askConfirm(message) {
+  const dlg = $('confirmDlg');
+  const okBtn = $('confirmOk');
+  const cancelBtn = $('confirmCancel');
+  if (dlg.open) dlg.close();
+  $('confirmMsg').textContent = message;
+
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (accepted) => {
+      if (done) return;
+      done = true;
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      dlg.removeEventListener('cancel', onDialogCancel);
+      dlg.removeEventListener('close', onClose);
+      if (dlg.open) dlg.close();
+      resolve(accepted);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDialogCancel = (e) => { e.preventDefault(); finish(false); };
+    const onClose = () => finish(false);
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    dlg.addEventListener('cancel', onDialogCancel);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+  });
+}
+
+const okToDiscard = async () => !state.acc || askConfirm(t('confirmReplace'));
 
 // ---------- Vista ----------
 
@@ -110,7 +234,7 @@ function renderHead() {
     input.addEventListener('change', () => {
       col.name = input.value.trim() || col.name;
       label();
-      save();
+      saveDatasetState();
     });
     del.type = 'button';
     del.className = 'col-del';
@@ -155,11 +279,14 @@ function render() {
   $('mode').value = state.mode;
   $('delay').value = state.delay;
   $('delayOut').textContent = `${Number(state.delay).toFixed(1)} s`;
+  $('dedupe').checked = state.dedupe;
   $('nextRow').hidden = state.mode !== 'next';
   $('nextLabel').textContent = state.next ? `${t('nextPicked')}: ${state.next.label || state.next.tag}` : t('nextNone');
   $('runBtn').textContent = t(running ? 'stop' : 'start');
-  for (const id of ['detectBtn', 'cycleBtn', 'pickBtn', 'clearBtn', 'mode']) $(id).disabled = running;
-  $('csvBtn').disabled = $('xlsxBtn').disabled = !has;
+  const busy = running || exporting;
+  for (const id of ['detectBtn', 'cycleBtn', 'pickBtn', 'clearBtn', 'mode', 'dedupe']) $(id).disabled = busy;
+  $('runBtn').disabled = exporting;
+  $('csvBtn').disabled = $('xlsxBtn').disabled = $('jsonBtn').disabled = $('copyBtn').disabled = !has || busy;
 }
 
 // ---------- Detección ----------
@@ -167,7 +294,7 @@ function render() {
 // onTab: pestaña donde se acaba de hacer clic en el icono; sin él, "Detectar" usa la pestaña activa
 // y "Cambiar selección" sigue en la última detectada.
 async function detect(type, onTab) {
-  if (!okToDiscard()) return;
+  if (!(await okToDiscard())) return;
   if (type === 'detect') tabId = onTab ?? null;
   try {
     const res = await toTab({ type });
@@ -178,20 +305,20 @@ async function detect(type, onTab) {
     noAccess(e);
   }
   render();
-  save();
+  saveDatasetState();
 }
 
 async function clearAll() {
-  if (!okToDiscard()) return;
+  if (!(await okToDiscard())) return;
   merge({ cols: [], rows: [] }, true);
   state.group = state.next = null;
   status('');
   render();
-  save();
+  saveQueue = saveQueue.then(() => clearDataset()).catch(handleStorageError);
   toTab({ type: 'clear' }).catch(() => {});
 }
 
-// ---------- Paginación automática (Pro) ----------
+// ---------- Paginación automática ----------
 
 async function pickNext() {
   try {
@@ -231,10 +358,10 @@ async function run() {
       await sleep(state.delay * 1000);
       await waitLoaded();
       if (!running) break;
-      const added = merge(await toTab({ type: 'extract', group: state.group }));
+      const added = merge(await toTab({ type: 'extract', group: state.group }), false, { scroll: state.mode === 'scroll' });
       state.acc = true;
       render();
-      save();
+      saveDatasetState();
       status(t('statusPage', ++page, state.rows.length));
       empty = added ? 0 : empty + 1;
       // Sin filas nuevas = fin (el scroll infinito recibe un segundo intento por si la carga fue lenta).
@@ -250,9 +377,6 @@ async function run() {
 
 // ---------- Exportación ----------
 
-// Datos de terceros: evita que Excel ejecute como fórmula una celda de CSV que empiece con = + - @.
-const csvSafe = (v) => (/^[=+\-@\t\r]/.test(v) && !/^[+-]?[\d\s.,()%-]+$/.test(v) ? `'${v}` : v);
-
 function download(blob, filename) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -261,24 +385,90 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
 
-function exportFile(kind) {
+// Exporta las filas a CSV, Excel (.xlsx) o JSON procesando por lotes y mostrando progreso en datasets grandes.
+async function exportFile(kind) {
+  if (exporting) return;
   const hasPro = isPro();
   if (kind === 'xlsx' && !hasPro) return openLicense();
   const rows = hasPro ? state.rows : state.rows.slice(0, FREE_ROWS);
-  const fix = kind === 'csv' ? csvSafe : (v) => v.slice(0, XLSX_CELL_MAX);
-  const aoa = [state.cols.map((c) => c.name), ...rows.map((r) => state.cols.map((_, i) => fix(r[i] ?? '')))];
-  const sheet = XLSX.utils.aoa_to_sheet(aoa);
-  const name = `chalascrape-${new Date().toLocaleDateString('sv')}`;
-  if (kind === 'xlsx') {
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'ChalaScrape');
-    const data = XLSX.write(book, { bookType: 'xlsx', type: 'array' });
-    download(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name}.xlsx`);
-  } else {
-    // BOM UTF-8: sin él Excel abre el CSV como ANSI y rompe tildes y "ñ".
-    download(new Blob(['﻿', XLSX.utils.sheet_to_csv(sheet, { RS: '\r\n' })], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
+
+  if (needsLargeExportConfirm(kind, rows.length) && !(await askConfirm(t('confirmLargeXlsx', rows.length)))) {
+    return;
   }
-  if (!hasPro && state.rows.length > FREE_ROWS) status(t('freeLimit', FREE_ROWS, state.rows.length));
+
+  const showProgress = rows.length > EXPORT_CHUNK_SIZE;
+  const progressBar = $('exportProgress');
+  const onProgress = (done, total, stage) => {
+    if (!showProgress) return;
+    progressBar.hidden = false;
+    progressBar.value = total ? Math.round((done / total) * 100) : 100;
+    status(stage === 'write' ? t('exportWriting') : t('exportProgress', done, total));
+  };
+
+  exporting = true;
+  render();
+  try {
+    const name = `chalascrape-${new Date().toLocaleDateString('sv')}`;
+    if (kind === 'xlsx') {
+      const data = await buildXlsxAsync(XLSX, state.cols, rows, { onProgress });
+      download(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        `${name}.xlsx`
+      );
+    } else if (kind === 'json') {
+      const jsonText = await buildJsonAsync(state.cols, rows, { onProgress });
+      download(new Blob([jsonText], { type: 'application/json;charset=utf-8' }), `${name}.json`);
+    } else {
+      const csvText = await buildCsvAsync(XLSX, state.cols, rows, { onProgress });
+      download(new Blob([csvText], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
+    }
+
+    if (!hasPro && state.rows.length > FREE_ROWS) {
+      status(t('freeLimit', FREE_ROWS, state.rows.length));
+    } else if (showProgress) {
+      status(t('exportDone', rows.length));
+    }
+  } finally {
+    exporting = false;
+    progressBar.hidden = true;
+    progressBar.value = 0;
+    render();
+  }
+}
+
+// Copia la tabla actual en formato TSV al portapapeles para pegarla directo en Excel o Google Sheets.
+async function copyTable() {
+  if (exporting) return;
+  const hasPro = isPro();
+  const rows = hasPro ? state.rows : state.rows.slice(0, FREE_ROWS);
+  if (!rows.length) return;
+  if (needsLargeExportConfirm('tsv', rows.length) && !(await askConfirm(t('confirmLargeTsv', rows.length)))) {
+    return;
+  }
+
+  const showProgress = rows.length > EXPORT_CHUNK_SIZE;
+  const progressBar = $('exportProgress');
+  const onProgress = (done, total) => {
+    if (!showProgress) return;
+    progressBar.hidden = false;
+    progressBar.value = total ? Math.round((done / total) * 100) : 100;
+    status(t('exportProgress', done, total));
+  };
+
+  exporting = true;
+  render();
+  try {
+    const tsv = await buildTsvAsync(state.cols, rows, { onProgress });
+    await copyTextToClipboard(tsv);
+    status(t('copiedTsv', rows.length));
+  } catch {
+    status(t('errCopy'));
+  } finally {
+    exporting = false;
+    progressBar.hidden = true;
+    progressBar.value = 0;
+    render();
+  }
 }
 
 // ---------- Inicio ----------
@@ -294,12 +484,31 @@ async function init() {
   $('runBtn').addEventListener('click', run);
   $('csvBtn').addEventListener('click', () => exportFile('csv'));
   $('xlsxBtn').addEventListener('click', () => exportFile('xlsx'));
+  $('jsonBtn').addEventListener('click', () => exportFile('json'));
+  $('copyBtn').addEventListener('click', copyTable);
   if (MONETIZATION_ENABLED) {
     $('planBtn').title = t('planTitle');
     $('planBtn').addEventListener('click', openLicense);
   }
-  $('mode').addEventListener('change', (e) => { state.mode = e.target.value; render(); save(); });
-  $('delay').addEventListener('input', (e) => { state.delay = Number(e.target.value); render(); save(); });
+  $('mode').addEventListener('change', (e) => {
+    state.mode = e.target.value;
+    render();
+    saveSettingsState();
+  });
+  $('delay').addEventListener('input', (e) => {
+    state.delay = Number(e.target.value);
+    render();
+    saveSettingsState();
+  });
+  $('dedupe').addEventListener('change', async (e) => {
+    state.dedupe = e.target.checked;
+    if (state.dedupe && state.rows.length > 0 && (await askConfirm(t('confirmDedupe')))) {
+      dedupeExistingRows();
+      saveDatasetState();
+    }
+    render();
+    saveSettingsState();
+  });
 
   // El content script avisa directo al panel cuando el usuario elige (o cancela) el botón "Siguiente".
   chrome.runtime.onMessage.addListener((msg) => {
@@ -309,20 +518,26 @@ async function init() {
     if (msg.next) state.next = msg.next;
     status('');
     render();
-    save();
+    saveDatasetState();
   });
 
-  await initLicense((isPro) => { pro = isPro; render(); });
+  await initLicense((isProNow) => { pro = isProNow; render(); });
 
-  const saved = (await chrome.storage.local.get('data')).data;
-  if (saved?.rows?.length) {
-    state = { ...state, ...saved };
+  try {
+    const { settings, dataset } = await loadAndMigrate();
+    state = { ...state, ...settings, ...dataset };
     seen = new Set(state.rows.map(sig));
-    status(t('statusRestored'));
-    render();
-  } else {
-    await detect('detect', await clickedTab()); // un solo clic: el icono abre el panel y ya detecta
+    lastBatchSigs = state.rows.map(sig);
+    scrollOffset = state.rows.length;
+    if (state.rows.length) {
+      status(t('statusRestored'));
+      render();
+      return;
+    }
+  } catch (err) {
+    handleStorageError(err);
   }
+  await detect('detect', await clickedTab()); // un solo clic: el icono abre el panel y ya detecta
 }
 
 init();

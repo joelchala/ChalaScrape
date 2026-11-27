@@ -202,32 +202,50 @@ function testPackages() {
       const licenseJs = fs.readFileSync(path.join(dir, 'sidepanel/license.js'), 'utf8');
       const configJs = fs.readFileSync(path.join(dir, 'sidepanel/config.js'), 'utf8');
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-      return { licenseJs, configJs, manifest };
+
+      // Recorre todo archivo de texto dentro del paquete para asegurar ausencia de URLs y DEV_KEY.
+      const textFiles = [];
+      const walk = (base) => {
+        for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+          const full = path.join(base, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (/\.(js|mjs|html|css|json|md)$/i.test(entry.name)) {
+            textFiles.push({ file: path.relative(dir, full), text: fs.readFileSync(full, 'utf8') });
+          }
+        }
+      };
+      walk(dir);
+
+      return { licenseJs, configJs, manifest, textFiles };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   };
 
-  const cr = inspect(chromiumZip);
-  assert.ok(!cr.licenseJs.includes('CHALA-DEV-2026'), 'ZIP Chromium no debe incluir CHALA-DEV-2026');
-  assert.ok(cr.licenseJs.includes("const DEV_KEY = '';"), 'ZIP Chromium debe neutralizar DEV_KEY');
-  assert.ok(cr.configJs.includes('MONETIZATION_ENABLED = false'), 'ZIP Chromium incluye config.js');
-  assert.equal(cr.manifest.version, pkgVersion);
-  assert.equal(cr.manifest.host_permissions, undefined, 'sin host_permissions en Chromium');
-  assert.deepEqual(cr.manifest.permissions, ['sidePanel', 'activeTab', 'scripting', 'storage']);
-
-  const ff = inspect(firefoxZip);
-  assert.ok(!ff.licenseJs.includes('CHALA-DEV-2026'), 'ZIP Firefox no debe incluir CHALA-DEV-2026');
-  assert.ok(ff.licenseJs.includes("const DEV_KEY = '';"), 'ZIP Firefox debe neutralizar DEV_KEY');
-  assert.equal(ff.manifest.version, pkgVersion);
-  assert.equal(ff.manifest.host_permissions, undefined, 'sin host_permissions en Firefox');
-  assert.deepEqual(ff.manifest.permissions, ['activeTab', 'scripting', 'storage']);
-  assert.equal(ff.manifest.browser_specific_settings?.gecko?.strict_min_version, '140.0', 'Firefox debe exigir 140.0+');
-  assert.deepEqual(
-    ff.manifest.browser_specific_settings?.gecko?.data_collection_permissions,
-    { required: ['none'] },
-    'Firefox con monetización apagada debe declarar required: ["none"] sin optional'
-  );
+  for (const [label, pkg] of [['Chromium', inspect(chromiumZip)], ['Firefox', inspect(firefoxZip)]]) {
+    assert.ok(!pkg.licenseJs.includes('CHALA-DEV-2026'), `ZIP ${label} no debe incluir CHALA-DEV-2026`);
+    assert.ok(pkg.licenseJs.includes("const DEV_KEY = '';"), `ZIP ${label} debe neutralizar DEV_KEY`);
+    assert.ok(pkg.licenseJs.includes("const SERVER = '';"), `ZIP ${label} debe neutralizar SERVER con monetización apagada`);
+    assert.ok(pkg.configJs.includes('MONETIZATION_ENABLED = false'), `ZIP ${label} incluye config.js`);
+    assert.equal(pkg.manifest.version, pkgVersion);
+    assert.equal(pkg.manifest.host_permissions, undefined, `sin host_permissions en ${label}`);
+    for (const { file, text } of pkg.textFiles) {
+      assert.ok(!text.includes('CHALA-DEV-2026'), `${label}/${file} no debe contener CHALA-DEV-2026`);
+      assert.ok(!text.includes('chalascrape.vercel.app'), `${label}/${file} no debe contener chalascrape.vercel.app`);
+      assert.ok(!text.includes('scrape.chaladev.site'), `${label}/${file} no debe contener scrape.chaladev.site`);
+    }
+    if (label === 'Chromium') {
+      assert.deepEqual(pkg.manifest.permissions, ['sidePanel', 'activeTab', 'scripting', 'storage']);
+    } else {
+      assert.deepEqual(pkg.manifest.permissions, ['activeTab', 'scripting', 'storage']);
+      assert.equal(pkg.manifest.browser_specific_settings?.gecko?.strict_min_version, '140.0', 'Firefox debe exigir 140.0+');
+      assert.deepEqual(
+        pkg.manifest.browser_specific_settings?.gecko?.data_collection_permissions,
+        { required: ['none'] },
+        'Firefox con monetización apagada debe declarar required: ["none"] sin optional'
+      );
+    }
+  }
 }
 
 await testMonetizationDisabled();
