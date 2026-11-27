@@ -22,7 +22,7 @@
   const HASH_PREFIX_RE = /^(css|sc|jsx|emotion|styled|svelte|chakra|tw)-[a-z0-9_-]{3,}$/i;
   const CSS_MODULE_RE = /(^_[a-z0-9]+_[a-z0-9]{4,}(?:_\d+)?$|__[a-z0-9]{4,}(?:_\d+)?$)/i;
   const HASH_TOKEN_RE = /^(?=.*[a-z])(?=.*\d)[a-z0-9]{6,}$/i;
-  const TAILWIND_RE = /^(flex|inline-flex|grid|inline-grid|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|contents|grow|shrink|truncate|underline|italic|uppercase|lowercase|capitalize|antialiased|d-(?:(?:sm|md|lg|xl|xxl)-)?(?:none|inline|inline-block|block|grid|table|table-row|table-cell|flex|inline-flex)|flex-\S+|col-span-\d+|col-start-\d+|col-end-\d+|row-span-\d+|grid-cols-\S+|grid-rows-\S+|gap-\S+|space-[xy]-\S+|[pm][trblxy]?-\S+|bg-\S+|text-\S+|border(?:-[trblxy])?(?:-\S+)?|rounded(?:-\S+)?|shadow(?:-\S+)?|w-\S+|min-w-\S+|max-w-\S+|h-\S+|min-h-\S+|max-h-\S+|items-\S+|justify-\S+|content-\S+|self-\S+|place-\S+|font-\S+|leading-\S+|tracking-\S+|opacity-\S+|z-\S+|overflow-\S+|cursor-\S+|transition(?:-\S+)?|duration-\S+|ring(?:-\S+)?|divide-\S+)$/;
+  const UTILITY_CLASS_RE = /^(flex|inline-flex|grid|inline-grid|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|contents|grow|shrink|truncate|underline|italic|uppercase|lowercase|capitalize|antialiased|d-(?:(?:sm|md|lg|xl|xxl)-)?(?:none|inline|inline-block|block|grid|table|table-row|table-cell|flex|inline-flex)|flex-\S+|col-span-\d+|col-start-\d+|col-end-\d+|row-span-\d+|grid-cols-\S+|grid-rows-\S+|gap-\S+|space-[xy]-\S+|[pm][trblxy]?-\S+|bg-\S+|text-\S+|border(?:-[trblxy])?(?:-\S+)?|rounded(?:-\S+)?|shadow(?:-\S+)?|w-\S+|min-w-\S+|max-w-\S+|h-\S+|min-h-\S+|max-h-\S+|items-\S+|justify-\S+|content-\S+|self-\S+|place-\S+|font-\S+|leading-\S+|tracking-\S+|opacity-\S+|z-\S+|overflow-\S+|cursor-\S+|transition(?:-\S+)?|duration-\S+|ring(?:-\S+)?|divide-\S+)$/;
 
   const OVERLAY_CSS = `
     [data-chalascrape="container"] { outline: 3px solid #06B6D4 !important; outline-offset: 3px !important; }
@@ -47,7 +47,7 @@
     if (!cls || cls.length < 2) return true;
     if (/[:[\]/!]/.test(cls)) return true;
     if (HASH_PREFIX_RE.test(cls) || CSS_MODULE_RE.test(cls)) return true;
-    if (TAILWIND_RE.test(cls)) return true;
+    if (UTILITY_CLASS_RE.test(cls)) return true;
     const parts = cls.split('-');
     if (parts.length >= 2 && HASH_TOKEN_RE.test(parts[parts.length - 1]) && parts[parts.length - 1].length >= 6) {
       return true;
