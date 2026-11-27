@@ -39,6 +39,15 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 - **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx` y CSV) y **cero llamadas de red** desde la extensión.
 - El código de licencias/PayPal en `sidepanel/license.js` y `server/` se conserva intacto pero inactivo. Si en el futuro se habilita (`MONETIZATION_ENABLED = true`), reactiva los planes Free/Pro (tope `FREE_ROWS = 50` en CSV y licencia de pago único vía PayPal).
 
+## Reactivar monetización
+
+Para volver a habilitar el cobro Pro y la validación de licencias de forma coordinada, activa todos estos interruptores:
+
+1. **`MONETIZATION_ENABLED = true`** en `sidepanel/config.js`: reactiva el tope `FREE_ROWS` en el plan gratuito, muestra el modal e insignia de licencia en el panel, habilita la validación contra el servidor y hace que `scripts/pack.ps1` agregue `optional: ["authenticationInfo"]` en `data_collection_permissions` de Firefox.
+2. **`PURCHASES_ENABLED = true`** en `server/public/index.html`: oculta el aviso gratuito y vuelve a mostrar el precio y el botón de compra de PayPal en la landing.
+3. **Variable de entorno `PURCHASES_ENABLED=true`** en Vercel (proyecto de `server/`): habilita los endpoints `create` y `capture` de `server/api/paypal.js` (con otro valor responden `503`) y requiere hacer *redeploy*.
+4. **Restaurar texto en `server/public/privacy.html`** (y actualizar las fichas en `store/`): descomentar en español e inglés las secciones **3** («Lo único que se envía a nuestro servidor» / «The only thing sent to our server»), **4** («Pagos» / «Payments» y política de reembolsos de 7 días) y el detalle de estado de licencia en la sección **6** (`storage`), marcados con `RESTAURAR SI SE REACTIVA MONETIZATION_ENABLED = true` y `RESTORE IF MONETIZATION_ENABLED = true IS RE-ENABLED`.
+
 ## Licencias con PayPal (inactivo)
 
 Cuando `MONETIZATION_ENABLED = true`, la clave de licencia es el ID del cobro en PayPal. El backend la valida consultándole a PayPal, así que un reembolso revoca Pro.
@@ -77,7 +86,7 @@ node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Ex
 powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ```
 
-Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 115.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y excluyendo `server/`, `test/`, `store/`, `scripts/` y `.claude/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
+Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 140.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y excluyendo `server/`, `test/`, `store/`, `scripts/` y `.claude/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
 
 ## Suite Chala
 
