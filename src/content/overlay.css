@@ -1,0 +1,14 @@
+/* ChalaScrape — resaltado sobre la página. Se usan atributos data-* para no tocar las clases del sitio. */
+[data-chalascrape="container"] {
+  outline: 3px solid #FF6B00 !important;
+  outline-offset: 3px !important;
+}
+[data-chalascrape="item"] {
+  outline: 2px dashed rgba(255, 107, 0, 0.78) !important;
+  outline-offset: -2px !important;
+}
+[data-chalascrape-pick] {
+  outline: 3px solid #FF8C2E !important;
+  outline-offset: 2px !important;
+  cursor: crosshair !important;
+}

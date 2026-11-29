@@ -1,7 +1,16 @@
+*.bak
+*.pem
+.env
+.env.*
+__pycache__/
 node_modules/
-.vercel/
-.env*
-*.zip
+/dist/build/
+/tmp/
+.DS_Store
+Thumbs.db
+
+# Store packages are published as GitHub release assets
+/store/paquetes/
 
 # Local AI assistant instructions
 AGENTS.md

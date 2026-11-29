@@ -1,0 +1,37 @@
+name: ChalaScrape build
+
+# Builds the Chromium, Edge, and Firefox (AMO) packages and attaches them to a GitHub release.
+# Runs when a version tag (x.y.z) is pushed, or manually from the Actions tab.
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (x.y.z)'
+        required: true
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build packages
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version: $VERSION"; exit 1; }
+          node tools/make-mv3.mjs "$VERSION"
+      - name: Run verification tests
+        run: node tests/verify.mjs
+      - name: Publish release
+        run: |
+          gh release create "$VERSION" dist/build/ChalaScrape_*.zip \
+            --target "$GITHUB_SHA" --title "ChalaScrape $VERSION" --generate-notes

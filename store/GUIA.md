@@ -9,14 +9,14 @@ Verificada el 14/11/2026 contra la documentación oficial de [Edge Add-ons](http
 
 | Qué | Dónde | Estado |
 |---|---|---|
-| Paquete | `dist/ChalaScrape-1.3.1.zip` | Listo (gratuita, procesamiento local y sin recopilación de datos). |
-| Capturas 1280×800 | `store/screenshots/01-…`, `02-…` | Listas (2 activas; regenerar sin insignias previas antes de publicar). |
-| Logo 300×300 (Edge) | `store/screenshots/logo-300x300.png` | Listo. |
-| Icono de tienda 128×128 (Chrome) | `store/screenshots/icono-tienda-128.png` | Listo. |
-| Mosaico 440×280 | `store/screenshots/promo-440x280.png` | Listo. |
+| Paquete | `store/paquetes/ChalaScrape_1.3.1.edge.zip` / `.chromium.zip` | Listo (gratuita, procesamiento local y sin recopilación de datos). |
+| Capturas 1280×800 | `store/01-…`, `store/02-…` | Listas (2 activas para v1.3.1). |
+| Logo 300×300 (Edge) | `store/logo-300x300.png` | Listo. |
+| Icono de tienda 128×128 (Chrome) | `store/icono-tienda-128.png` | Listo. |
+| Mosaico 440×280 | `store/promo-440x280.png` | Listo. |
 | Textos de la ficha | [LISTING.md](LISTING.md), secciones 4 a 7 | Listos, en español e inglés. |
-| Política de privacidad | `https://scrape.chaladev.site/privacy.html` | En línea. |
-| Sitio informativo | `https://scrape.chaladev.site` | En línea (modo gratuito). |
+| Política de privacidad | `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md` | En línea. |
+| Sitio informativo | `https://chaladev.site/products/chalascrape` | En línea (`chaladev.site`). |
 
 Falta, y no depende del paquete:
 
@@ -27,14 +27,14 @@ Falta, y no depende del paquete:
 
 1. Si cambiaste algo del código, regenera el ZIP desde la raíz del repositorio:
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
+   ```bash
+   npm run build
    ```
 
-2. Ten abiertos [LISTING.md](LISTING.md) y la carpeta `store/screenshots/`.
+2. Ten abiertos [LISTING.md](LISTING.md) y la carpeta `store/`.
 3. Empieza por Edge: no tiene el bloqueo de cupo y la revisión puede tardar hasta 7 días hábiles.
 
-El nombre y la descripción corta salen del paquete (`_locales/*/messages.json`), no del panel. Para cambiarlos hay que editar esos archivos, regenerar el ZIP y volver a subirlo.
+El nombre y la descripción corta salen del paquete (`src/_locales/*/messages.json`), no del panel. Para cambiarlos hay que editar esos archivos, regenerar el ZIP y volver a subirlo.
 
 ## 3. Microsoft Edge Add-ons
 
@@ -43,7 +43,7 @@ Panel: <https://partner.microsoft.com/dashboard/microsoftedge/overview>. No tien
 ### 3.1 Crear la extensión y subir el paquete
 
 1. **Create new extension**.
-2. Arrastra `dist/ChalaScrape-1.0.0.zip` o usa **Browse your files**.
+2. Arrastra `store/paquetes/ChalaScrape_<version>.edge.zip` o usa **Browse your files**.
 3. Cuando termine la validación, en **Packages** pulsa **Continue**.
 
 ### 3.2 Availability
@@ -60,7 +60,7 @@ Estas dos opciones se pueden cambiar después sin subir un paquete nuevo. Pulsa 
 | Opción | Obligatorio | Qué poner |
 |---|---|---|
 | **Category** | Sí | `Productivity`. Las opciones son: Accessibility, Blogging, Developer Tools, Entertainment, News And Weather, Photos, Productivity, Search Tools, Shopping, Social, Communication y Sports |
-| **Website** | No | `https://scrape.chaladev.site` |
+| **Website** | No | `https://chaladev.site/products/chalascrape` |
 | **Support contact detail** | No | `info@chaladev.site` |
 | **Mature content** | No | Sin marcar |
 
@@ -75,7 +75,7 @@ El sitio web y el contacto se muestran a los usuarios. Pulsa **Save & Continue**
 | **Are you using remote code?** | `No, I am not using remote code` |
 | `Data usage` → qué datos recopilas | Ninguno (`MONETIZATION_ENABLED = false`). No marques *Website content*, *Authentication information*, historial ni actividad |
 | **Data usage** → certificaciones | Marca las tres |
-| **Privacy Policy URL** | `https://scrape.chaladev.site/privacy.html` |
+| **Privacy Policy URL** | `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md` |
 
 Si el panel lista un permiso que no esperabas, no lo justifiques: avísame, porque significa que el manifest cambió.
 
@@ -129,7 +129,7 @@ Según la documentación, la decisión suele ser inmediata; si se abre un caso d
 ### 4.1 Subir el paquete
 
 1. **Nuevo elemento** (*Add new item*).
-2. **Choose file** → `dist/ChalaScrape-1.0.0.zip` → **Upload**.
+2. **Choose file** → `store/paquetes/ChalaScrape_<version>.chromium.zip` → **Upload**.
 
 La pestaña **Package** solo muestra los datos del paquete; no se edita.
 
@@ -146,8 +146,8 @@ La pestaña **Package** solo muestra los datos del paquete; no se edita.
 | **Marquee promo tile** | No | 1400×560 | Dejar vacío |
 | **YouTube video** | No | — | Dejar vacío |
 | **Official URL** | No | Solo sitios verificados en Search Console | Dejar vacío |
-| **Homepage URL** | No | — | `https://scrape.chaladev.site` |
-| **Support URL** | No | — | `https://scrape.chaladev.site/privacy.html` |
+| **Homepage URL** | No | — | `https://chaladev.site/products/chalascrape` |
+| **Support URL** | No | — | `https://chaladev.site/privacy` |
 | **Mature content** | No | — | Sin marcar |
 
 Como el paquete trae inglés, el panel permite una descripción por idioma: pega también la de la sección 6. Las imágenes promocionales no se traducen por idioma.
@@ -161,7 +161,7 @@ Como el paquete trae inglés, el panel permite una descripción por idioma: pega
 | **Remote Code** | `No, I am not using remote code.` |
 | **Data usage** → tipos de datos | Ninguno (`MONETIZATION_ENABLED = false`, 100 % local) |
 | **Data usage** → certificaciones | Márcalas todas, incluida la de uso limitado |
-| **Privacy policy** | `https://scrape.chaladev.site/privacy.html` |
+| **Privacy policy** | `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md` |
 
 Chrome muestra estas declaraciones a los usuarios, así que deben coincidir con la política de privacidad.
 
@@ -190,14 +190,14 @@ Si descubres un error después de enviar, usa **cancel review**, sube el paquete
 
 ## 5. Después de enviar
 
-- **Mantén en línea** `https://scrape.chaladev.site` durante toda la revisión: los revisores pueden abrir el sitio y la política.
+- **Mantén en línea** `https://chaladev.site/products/chalascrape` y `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md` durante toda la revisión: los revisores pueden abrir el sitio y la política.
 - **Anota** la fecha de envío y los ID que te dé cada panel en la sección «Estado» de [LISTING.md](LISTING.md) y [CHROME.md](CHROME.md), o pásamelos y lo hago yo.
 - **Avisos por correo:** en Chrome, los de rechazo vienen activados; los de «publicada» hay que activarlos en la página de la cuenta.
 
 ### Publicar una versión nueva
 
-1. Sube el número en `"version"` de `manifest.json` (por ejemplo, `1.0.1`).
-2. Regenera el ZIP con `scripts\pack.ps1`.
+1. Sube el número en `"version"` de `src/manifest.json`, `dist/version` y `package.json` (por ejemplo, `1.3.2`).
+2. Regenera los ZIP con `npm run build`.
 3. En cada panel, entra al elemento, sube el ZIP nuevo y vuelve a enviar. Pasa otra vez por revisión.
 
 No hace falta volver a llenar la ficha, salvo que cambien los permisos: en ese caso ambos paneles piden justificar los nuevos.

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Fuente de los PNG: tabla de 3 filas sobre fondo naranja con la fila "detectada" en blanco. -->
+  <rect width="128" height="128" rx="28" fill="#FF6B00"/>
+  <rect x="22" y="28" width="22" height="20" rx="5" fill="#0A0A0A"/>
+  <rect x="50" y="28" width="56" height="20" rx="5" fill="#0A0A0A"/>
+  <rect x="22" y="54" width="22" height="20" rx="5" fill="#FFFFFF"/>
+  <rect x="50" y="54" width="56" height="20" rx="5" fill="#FFFFFF"/>
+  <rect x="22" y="80" width="22" height="20" rx="5" fill="#0A0A0A" opacity=".52"/>
+  <rect x="50" y="80" width="56" height="20" rx="5" fill="#0A0A0A" opacity=".52"/>
+</svg>

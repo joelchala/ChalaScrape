@@ -10,7 +10,7 @@ Una cuenta nueva admite como máximo dos extensiones publicadas. Hay que pedir e
 
 ## 1. Subir el paquete
 
-**Nuevo elemento → subir** `dist/ChalaScrape-<versión>.zip` (el mismo zip de Edge).
+**Nuevo elemento → subir** `store/paquetes/ChalaScrape_<versión>.chromium.zip`.
 
 ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del elemento en ningún otro servicio.
 
@@ -21,12 +21,12 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 | Descripción | La de LISTING.md, sección 5 (español) o 6 (inglés) |
 | Categoría | *Herramientas* (o *Flujo de trabajo y planificación*) |
 | Idioma | Español; añade inglés si el panel lo ofrece |
-| Icono de la tienda (128×128, con margen transparente) | `store/screenshots/icono-tienda-128.png` |
-| Capturas (1280×800) | `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(regeneradas sin insignias de plan antes de subir)* |
-| Mosaico promocional pequeño (440×280) | `store/screenshots/promo-440x280.png` |
-| Mosaico promocional grande / marquesina (1400×560) | `store/screenshots/destacada-1400x560.png` |
-| Sitio web oficial | `https://chaladev.site/` |
-| URL de asistencia | `https://scrape.chaladev.site/privacy.html` (contacto: `info@chaladev.site`) |
+| Icono de la tienda (128×128, con margen transparente) | `store/icono-tienda-128.png` |
+| Capturas (1280×800) | `store/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` |
+| Mosaico promocional pequeño (440×280) | `store/promo-440x280.png` |
+| Mosaico promocional grande / marquesina (1400×560) | `store/destacada-1400x560.png` |
+| Sitio web oficial | `https://chaladev.site/products/chalascrape` |
+| URL de asistencia | `https://chaladev.site/privacy` (contacto: `info@chaladev.site`) |
 
 ## 3. Prácticas de privacidad (Privacy practices)
 
@@ -35,7 +35,7 @@ ChalaScrape no usa inicio de sesión, así que no hay que registrar el ID del el
 - **¿Usa código remoto?** No.
 - **Datos que se recopilan:** ninguno. En `v1.3.1` (`MONETIZATION_ENABLED = false`), la extensión es 100 % gratuita y sin recopilación de datos: para paginar puede solicitar las páginas siguientes del mismo sitio visitado usando tu sesión del navegador y las procesa localmente, sin enviar datos a ChalaScrape ni a terceros.
 - **Las tres certificaciones:** marcarlas (no se venden datos, no se usan fuera del propósito, no se usan para crédito).
-- **Política de privacidad:** `https://scrape.chaladev.site/privacy.html`
+- **Política de privacidad:** `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md`
 
 ## 4. Distribución
 
@@ -50,7 +50,7 @@ Pegar las notas de certificación de LISTING.md, sección 7.
 
 - [ ] Hay cupo para un elemento nuevo (paso 0). Negado el 14/11/2026; ver Estado.
 - [ ] La cuenta de desarrollador tiene el correo de contacto verificado.
-- [ ] `scrape.chaladev.site` sigue en línea durante la revisión.
+- [ ] `https://chaladev.site/products/chalascrape` y `PRIVACY.md` en GitHub están actualizados y en línea durante la revisión.
 
 ## 7. Estado
 

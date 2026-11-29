@@ -4,35 +4,71 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 ## Estructura
 
-| Carpeta | Qué es |
-|---|---|
-| `manifest.json`, `background.js` | Manifest V3 (`v1.3.1`) y service worker (inyección multi-frame selectiva bajo `activeTab`). Permisos: `sidePanel`, `activeTab`, `scripting`, `storage`. |
-| `content/` | Detector robusto (`dom.js`, `detector.js`, `overlay.css`): respaldo estructural (Tailwind/hash), rejillas ARIA, Shadow DOM abierto, iframes del mismo origen, aviso de cross-origin y selección manual. |
-| `sidepanel/` | Panel lateral: configuración (`config.js`), persistencia IndexedDB + migración (`storage.js`), fusión y deduplicación (`merge.js`), paginación y resolución de frame (`paginate.js`), UI y diálogos (`ui.js`), limpieza de tipos (`types.js`), plantillas por sitio (`templates.js`), scroll incremental (`scroll.js`), exportación por lotes/TSV/JSON (`export.js`), orquestador (`app.js`) y licencias inactivas (`index.html`, `styles.css`, `license.js`). |
-| `icons/` | Logotipo SVG e iconos PNG (`16`, `32`, `48`, `128`). |
-| `lib/` | SheetJS 0.20.3 (`xlsx.full.min.js`), incluido localmente. |
-| `_locales/` | Español (`es`, por defecto) e inglés (`en`). |
-| `server/` | Backend de licencias con PayPal (Vercel Function, sin base de datos; inactivo con `MONETIZATION_ENABLED = false`). |
-| `scripts/pack.ps1` | Empaquetador que genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (Firefox AMO con `sidebar_action`), neutralizando `DEV_KEY`. |
-| `scripts/generate-store-assets.mjs` | Generador de piezas promocionales (`promo-440x280.png` y `destacada-1400x560.png`) en `store/screenshots/`. |
-| `store/` | Fichas (`LISTING.md`, `CHROME.md`, `GUIA.md`) y capturas/banners (`store/screenshots/`). |
-| `dist/` | Paquetes `.zip` listos para subir a Chrome Web Store, Microsoft Edge Add-ons, Opera Add-ons y Mozilla Firefox AMO. |
-| `test/` | Pruebas (`e2e.mjs`, `e2e-firefox.mjs`, `detector.test.mjs`, `paginate.test.mjs`, `types.test.mjs`, `templates.test.mjs`, `monetization.test.mjs`, `storage.test.mjs`, `export.test.mjs`, `scroll.test.mjs`, `verify_smoke.mjs`, `fixtures/`, `smoke.html`, `infinite-scroll.html`, `demo.html`). No van en el ZIP de la tienda. |
+```text
+ChalaScrape/
+├── .github/workflows/
+│   └── build.yml                  # Compilación y release automático en GitHub Actions
+├── dist/
+│   ├── README.md                  # Instrucciones de instalación desde dist/
+│   ├── version                    # Versión de compilación (1.3.1)
+│   └── build/                     # Salida generada por tools/make-mv3.mjs (gitignored)
+├── docs/
+│   ├── README.md
+│   └── paginas-de-detalle.md      # Diseño de extracción en páginas de detalle
+├── src/
+│   ├── _locales/                  # Español (es, por defecto) e inglés (en)
+│   ├── content/                   # Detector robusto (dom.js, detector.js, overlay.css)
+│   ├── icons/                     # Logotipo SVG e iconos PNG (16, 32, 48, 128)
+│   ├── lib/                       # SheetJS 0.20.3 (xlsx.full.min.js) incluido localmente
+│   ├── sidepanel/                 # Panel lateral (config.js, storage.js, merge.js, paginate.js, ui.js, types.js, templates.js, scroll.js, export.js, app.js, license.js, index.html, styles.css)
+│   ├── background.js              # Service worker MV3 (inyección multi-frame bajo activeTab)
+│   └── manifest.json              # Manifest V3 con permisos mínimos (sidePanel, activeTab, scripting, storage)
+├── store/
+│   ├── LISTING.md                 # Ficha para Microsoft Edge Add-ons y tiendas
+│   ├── CHROME.md                  # Ficha y estado para Chrome Web Store
+│   ├── GUIA.md                    # Paso a paso de publicación en tiendas
+│   ├── logo-300x300.png           # Logo de tienda (300×300)
+│   ├── icono-tienda-128.png       # Icono de tienda Chrome (128×128)
+│   ├── promo-440x280.png          # Mosaico promocional (440×280)
+│   ├── destacada-1400x560.png     # Banner destacado (1400×560)
+│   ├── 01-deteccion-tarjetas.png  # Captura 1280×800
+│   ├── 02-tabla-detectada.png     # Captura 1280×800
+│   ├── 03-plan-pro.png            # Captura 1280×800
+│   └── paquetes/                  # ZIPs generados para tiendas (gitignored)
+├── tests/
+│   ├── verify.mjs                 # Suite de verificación automatizada (npm test)
+│   ├── load-xlsx.mjs              # Cargador local de SheetJS para pruebas ESM
+│   ├── e2e.mjs                    # Pruebas E2E reales en Chromium
+│   ├── e2e-firefox.mjs            # Pruebas E2E reales en Mozilla Firefox
+│   ├── verify_smoke.mjs           # Prueba de humo headless sobre tests/smoke.html
+│   ├── fixtures/                  # Fixtures HTML locales
+│   └── *.test.mjs, *.html         # Pruebas unitarias y páginas de prueba
+├── tools/
+│   ├── make-mv3.mjs               # Empaquetador Chromium/Edge/Firefox (.zip y unpacked)
+│   ├── make-mv3.sh                # Wrapper Bash del empaquetador
+│   ├── make-clean.sh              # Limpieza de dist/build
+│   └── generate-store-assets.mjs  # Generador de piezas promocionales en store/
+├── LICENSE.txt                    # Licencia MIT
+├── PRIVACY.md                     # Política de privacidad bilingüe (ES + EN)
+├── THIRD_PARTY_NOTICES.md         # Atribución y licencia Apache-2.0 de SheetJS
+├── package.json                   # Scripts build, assets y test (Node >=22)
+└── README.md
+```
 
 ## Cargar la extensión
 
-1. **Chrome / Edge:** abre `chrome://extensions` (o `edge://extensions`), activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y elige la raíz de este repositorio.
-2. **Mozilla Firefox (carga temporal):** ejecuta `scripts\pack.ps1`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `dist/ChalaScrape-1.3.0-firefox.zip`.
+1. **Chrome / Edge:** ejecuta `npm run build` (opcional si cargas `src/` directo), abre `chrome://extensions` (o `edge://extensions`), activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y elige `dist/build/ChalaScrape.chromium/` (o `src/`).
+2. **Mozilla Firefox (carga temporal):** ejecuta `npm run build`, abre `about:debugging#/runtime/this-firefox`, pulsa **Cargar complemento temporal…** y selecciona `store/paquetes/ChalaScrape_1.3.1.firefox.zip`.
 3. Abre una página con un listado y haz clic en el icono de ChalaScrape.
 
 ## Estado y tiendas
 
-- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.3.0` en desarrollo) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
-- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `dist/ChalaScrape-1.3.0.zip`)*.
+- **Microsoft Edge Add-ons:** Publicada (`v1.0.1`; `v1.3.1` en desarrollo) — [ChalaScrape en Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/chalascrape-datos-web-a-/onapjfkfnjifcegfkcdnjdobfddmddgi).
+- **Opera Add-ons:** [Complementos de Opera](https://addons.opera.com/developer/) *(en preparación; usa `store/paquetes/ChalaScrape_1.3.1.chromium.zip`)*.
 - **Mozilla Firefox Add-ons (AMO):** envío registrado en revisión (`chalascrape`, ID `3141737`, `chalascrape@chaladev.site`, `sidebar_action`).
 - **Chrome Web Store:** en espera por límite de cupo de publicaciones en la cuenta. Detalle en [store/LISTING.md](store/LISTING.md) y [store/CHROME.md](store/CHROME.md).
-- **Sitio oficial (Suite Chala):** [chaladev.site](https://chaladev.site/) · **Contacto:** [info@chaladev.site](mailto:info@chaladev.site)
-- **Versión `1.3.0`** (modo 100 % gratuito y 100 % local): limpieza de tipos no destructiva por columna para Excel (`.xlsx`), detector con huella estructural, selección manual de contenedor, soporte para rejillas ARIA, Shadow DOM abierto, iframes del mismo origen (con aviso en cross-origin) y listas virtualizadas.
+- **Sitio oficial:** [chaladev.site/products/chalascrape](https://chaladev.site/products/chalascrape) · **Suite Chala:** [chaladev.site](https://chaladev.site/) · **Contacto:** [info@chaladev.site](mailto:info@chaladev.site) · **Privacidad:** [PRIVACY.md](PRIVACY.md)
+- **Versión `1.3.1`** (modo 100 % gratuito y 100 % local): limpieza de tipos no destructiva por columna para Excel (`.xlsx`), detector con huella estructural, selección manual de contenedor, soporte para rejillas ARIA, Shadow DOM abierto, iframes del mismo origen (con aviso en cross-origin) y listas virtualizadas.
 
 ## Limpieza de tipos por columna (no destructiva)
 
@@ -49,89 +85,67 @@ Extensión para Google Chrome, Microsoft Edge, Opera y Mozilla Firefox (Manifest
 
 ## Modo gratuito e interruptor de monetización
 
-- **Actual (`MONETIZATION_ENABLED = false` en `sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx`, CSV, JSON y TSV), sin recopilación de datos ni envío a servidores externos. Para paginar, ChalaScrape puede solicitar las páginas siguientes del mismo sitio que estás visitando, usando tu sesión del navegador; esas páginas se procesan localmente y ningún dato se envía a ChalaScrape ni a terceros.
-- El código de licencias/PayPal en `sidepanel/license.js` y `server/` se conserva intacto pero inactivo. Si en el futuro se habilita (`MONETIZATION_ENABLED = true`), reactiva los planes Free/Pro (tope `FREE_ROWS = 50` en CSV y licencia de pago único vía PayPal).
-
-## Reactivar monetización
-
-Para volver a habilitar el cobro Pro y la validación de licencias de forma coordinada, activa todos estos interruptores:
-
-1. **`MONETIZATION_ENABLED = true`** en `sidepanel/config.js`: reactiva el tope `FREE_ROWS` en el plan gratuito, muestra el modal e insignia de licencia en el panel, habilita la validación contra el servidor y hace que `scripts/pack.ps1` agregue `optional: ["authenticationInfo"]` en `data_collection_permissions` de Firefox.
-2. **`PURCHASES_ENABLED = true`** en `server/public/index.html`: oculta el aviso gratuito y vuelve a mostrar el precio y el botón de compra de PayPal en la landing.
-3. **Variable de entorno `PURCHASES_ENABLED=true`** en Vercel (proyecto de `server/`): habilita los endpoints `create` y `capture` de `server/api/paypal.js` (con otro valor responden `503`) y requiere hacer *redeploy*.
-4. **Restaurar texto en `server/public/privacy.html`** (y actualizar las fichas en `store/`): descomentar en español e inglés las secciones **3** («Lo único que se envía a nuestro servidor» / «The only thing sent to our server»), **4** («Pagos» / «Payments» y política de reembolsos de 7 días) y el detalle de estado de licencia en la sección **6** (`storage`), marcados con `RESTAURAR SI SE REACTIVA MONETIZATION_ENABLED = true` y `RESTORE IF MONETIZATION_ENABLED = true IS RE-ENABLED`.
-
-## Licencias con PayPal (inactivo)
-
-Cuando `MONETIZATION_ENABLED = true`, la clave de licencia es el ID del cobro en PayPal. El backend la valida consultándole a PayPal, así que un reembolso revoca Pro.
-
-1. Crea una app REST en [developer.paypal.com](https://developer.paypal.com) y copia su Client ID y su Secret.
-2. Despliega `server/` en Vercel (Root Directory: `server`) con estas variables de entorno:
-
-   | Variable | Valor |
-   |---|---|
-   | `PAYPAL_CLIENT_ID` | Client ID de la app |
-   | `PAYPAL_CLIENT_SECRET` | Secret de la app |
-   | `PAYPAL_ENV` | `sandbox` o `live` |
-   | `PRICE` | Precio, p. ej. `9.99` |
-   | `CURRENCY` | Moneda, p. ej. `USD` |
-
-3. En `sidepanel/license.js`, verifica la URL del despliegue en `SERVER` (actual: `https://scrape.chaladev.site`). Para pruebas locales en modo monetizado, usa la clave de desarrollo `CHALA-DEV-2026` (neutralizada automáticamente al empaquetar).
+- **Actual (`MONETIZATION_ENABLED = false` en `src/sidepanel/config.js`):** 100 % gratis con **todas las funciones activas** (filas ilimitadas, paginación automática, scroll infinito y exportación a `.xlsx`, CSV, JSON y TSV), sin recopilación de datos ni envío a servidores externos. Para paginar, ChalaScrape puede solicitar las páginas siguientes del mismo sitio que estás visitando, usando tu sesión del navegador; esas páginas se procesan localmente y ningún dato se envía a ChalaScrape ni a terceros.
+- **Sin backend en Vercel:** se eliminó la antigua carpeta `server/` y cualquier enlace con Vercel. El código cliente de licencias en `src/sidepanel/license.js` se conserva inactivo detrás de `MONETIZATION_ENABLED = false`, y `tools/make-mv3.mjs` neutraliza automáticamente `SERVER` y `DEV_KEY` al empaquetar.
+- Si en algún momento decidieras reactivar el plan Pro (`MONETIZATION_ENABLED = true` en `src/sidepanel/config.js`), habría que:
+  1. Implementar un endpoint PHP opcional en `chaladev.site` (Hostinger) para crear/capturar órdenes y validar licencias contra PayPal, y apuntar `SERVER` en `src/sidepanel/license.js` a `https://chaladev.site`.
+  2. Actualizar [PRIVACY.md](PRIVACY.md), las fichas en `store/` y la política de privacidad en `chaladev.site` para declarar la validación de la clave de licencia (incluido `optional: ["authenticationInfo"]` en Firefox, que `tools/make-mv3.mjs` añade automáticamente cuando `MONETIZATION_ENABLED = true`).
+  3. Para pruebas locales en modo monetizado, usar la clave de desarrollo `CHALA-DEV-2026` (neutralizada automáticamente al empaquetar).
 
 ## Pruebas
 
 ```bash
-# Backend con PayPal simulado
-node server/test.mjs
+# Suite completa de verificación (estructura, manifest, i18n, ZIPs y todas las pruebas unitarias)
+npm test
 
 # Interruptor de monetización y auditoría de paquetes ZIP
-node test/monetization.test.mjs
+node tests/monetization.test.mjs
 
 # Persistencia IndexedDB y migración desde storage.local
-node test/storage.test.mjs
+node tests/storage.test.mjs
 
 # Exportación (TSV, JSON, XLSX >50k y portapapeles)
-node test/export.test.mjs
+node tests/export.test.mjs
 
 # Selección incremental en scroll infinito
-node test/scroll.test.mjs
+node tests/scroll.test.mjs
 
 # Detector (clases no confiables, huella estructural, Shadow DOM)
-node test/detector.test.mjs
+node tests/detector.test.mjs
 
 # Paginación por fetch mismo origen, corte 429/403 y respaldo Firefox
-node test/paginate.test.mjs
+node tests/paginate.test.mjs
 
 # Limpieza de tipos y formato z para Excel
-node test/types.test.mjs
+node tests/types.test.mjs
 
 # Plantillas por sitio y validación de JSON no confiable
-node test/templates.test.mjs
+node tests/templates.test.mjs
 
-# Prueba de humo (Chrome headless vía CDP sobre test/smoke.html)
-node test/verify_smoke.mjs
+# Prueba de humo (Chrome headless vía CDP sobre tests/smoke.html)
+npm run test:smoke
 
 # Extensión real en Chromium con fixtures locales (opcional: --live para sitios externos)
-node test/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape" "%TEMP%\chalascrape-e2e"
+node tests/e2e.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" "D:\Extencion\ChalaScrape\src" "%TEMP%\chalascrape-e2e"
 
-# Extensión real en Mozilla Firefox (sobre dist/ChalaScrape-<versión>-firefox.zip vía Marionette)
-node test/e2e-firefox.mjs
+# Extensión real en Mozilla Firefox (sobre store/paquetes/ChalaScrape_<versión>.firefox.zip vía Marionette)
+node tests/e2e-firefox.mjs
 ```
 
-`test/smoke.html` prueba el detector y el panel con `chrome.*` simulado: puedes ejecutarla de forma desatendida con `node test/verify_smoke.mjs` (acepta la ruta al navegador como argumento opcional) o sirviendo la raíz por HTTP (`python -m http.server 8765`) y abriendo `/test/smoke.html`.
+`tests/smoke.html` prueba el detector y el panel con `chrome.*` simulado: puedes ejecutarla de forma desatendida con `npm run test:smoke` (acepta la ruta al navegador como argumento opcional) o sirviendo la raíz por HTTP (`python -m http.server 8765`) y abriendo `/tests/smoke.html`.
 
 ## Publicar
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
+```bash
+npm run build
 ```
 
-Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape-<versión>-firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 140.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y excluyendo `server/`, `test/`, `store/`, `scripts/` y `.claude/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
+Genera `dist/build/ChalaScrape.chromium/`, `store/paquetes/ChalaScrape_<versión>.chromium.zip`, `store/paquetes/ChalaScrape_<versión>.edge.zip` y `store/paquetes/ChalaScrape_<versión>.firefox.zip` (`chalascrape@chaladev.site`, Firefox `>= 140.0` con `sidebar_action` y `data_collection_permissions.required: ["none"]` cuando la monetización está apagada), neutralizando `DEV_KEY` y `SERVER` y excluyendo `tests/`, `store/`, `tools/`, `.claude/` y `.github/`. El paso a paso para subirla a cada tienda está en [store/GUIA.md](store/GUIA.md) y los textos en [store/LISTING.md](store/LISTING.md).
 
 ## Backlog técnico
 
 - **`XLSX.write` en Web Worker:** con conjuntos de `50k × 20` columnas la escritura `.xlsx` tarda ~`9.7 s` (`xlsxExportMs ≈ 9738 ms`) y bloquea brevemente el hilo del panel al final; trasladar la serialización a un Web Worker mantendrá la interfaz receptiva.
-- **Dividir `sidepanel/types.js` (952 líneas):** separar en módulos específicos de analizadores (*parsers* de números, monedas y fechas), inferencia (muestreo y desambiguación) y conversión/formateo de celdas para Excel.
+- **Dividir `src/sidepanel/types.js` (952 líneas):** separar en módulos específicos de analizadores (*parsers* de números, monedas y fechas), inferencia (muestreo y desambiguación) y conversión/formateo de celdas para Excel.
 
 ## Suite Chala
 
@@ -145,3 +159,5 @@ Genera `dist/ChalaScrape-<versión>.zip` (Chrome/Edge/Opera) y `dist/ChalaScrape
 - **[ChalaTabs](https://github.com/joelchala/ChalaTabs)** — Gestor de pestañas en espacios de trabajo, ahorro de RAM y buscador instantáneo
 - **[ChalaVoice](https://github.com/joelchala/ChalaVoice)** — Lector en voz alta 100% local con Popup, Mini Barra Flotante, Modo Inspector y lector de libros (`.epub`, `.md`, `.txt`)
 - **[ChalaVPN](https://github.com/joelchala/ChalaVPN)** — Proxy PAC seguro por país con rotación automática y protección WebRTC
+
+Licenciado bajo la licencia [MIT](LICENSE.txt).

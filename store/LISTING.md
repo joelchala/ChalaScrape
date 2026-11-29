@@ -5,10 +5,10 @@ Para Chrome Web Store, ver [CHROME.md](CHROME.md): usa estos mismos textos.
 
 ## 1. Paquete
 
-Genera el zip y sube `dist/ChalaScrape-<versión>.zip`:
+Genera los paquetes con `npm run build` (`node tools/make-mv3.mjs`) y sube `store/paquetes/ChalaScrape_<versión>.edge.zip`:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
+```bash
+npm run build
 ```
 
 ## 2. Disponibilidad
@@ -20,12 +20,12 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 - **Categoría:** Productividad (*Productivity*).
 - **Contenido para adultos (Mature):** No.
-- **URL del sitio web:** `https://scrape.chaladev.site`
+- **URL del sitio web:** `https://chaladev.site/products/chalascrape`
 - **Contacto de soporte:** `info@chaladev.site`
 
 ## 4. Privacidad
 
-**URL de la política de privacidad:** `https://scrape.chaladev.site/privacy.html`
+**URL de la política de privacidad:** `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md`
 
 **Descripción de propósito único (Single purpose):**
 
@@ -53,10 +53,10 @@ Certifica las tres declaraciones (no se venden datos, no se usan para fines ajen
 
 - **Nombre** (viene del manifest): ChalaScrape: datos web a Excel y CSV
 - **Descripción corta** (viene del manifest): Extrae tablas, listas y tarjetas de cualquier web a Excel (.xlsx) o CSV con un clic. Tus datos se procesan en tu navegador.
-- **Logo (300×300):** `store/screenshots/logo-300x300.png`
-- **Capturas (1280×800):** `store/screenshots/01-deteccion-tarjetas.png`, `02-tabla-detectada.png` *(regenerar sin insignias previas antes de publicar)*
-- **Mosaico promocional pequeño (440×280):** `store/screenshots/promo-440x280.png`
-- **Mosaico promocional grande / destacada (1400×560):** `store/screenshots/destacada-1400x560.png`
+- **Logo (300×300):** `store/logo-300x300.png`
+- **Capturas (1280×800):** `store/01-deteccion-tarjetas.png`, `store/02-tabla-detectada.png`
+- **Mosaico promocional pequeño (440×280):** `store/promo-440x280.png`
+- **Mosaico promocional grande / destacada (1400×560):** `store/destacada-1400x560.png`
 - **Términos de búsqueda:** `extraer datos web`, `web scraper`, `exportar a excel`, `tabla a csv`, `extraer tabla`
 
 **Descripción:**
@@ -84,7 +84,7 @@ LO QUE DEBES SABER
 • Tú decides qué páginas extraer. Respeta los términos de uso de cada sitio y las leyes de protección de datos que te apliquen.
 • Las páginas internas del navegador y las tiendas de extensiones no se pueden leer.
 
-Política de privacidad: https://scrape.chaladev.site/privacy.html
+Política de privacidad: https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md
 ```
 
 ## 6. Ficha de la tienda — English
@@ -117,7 +117,7 @@ GOOD TO KNOW
 • You decide which pages to extract. Respect each site's terms of use and the data-protection laws that apply to you.
 • Internal browser pages and extension stores cannot be read.
 
-Privacy policy: https://scrape.chaladev.site/privacy.html
+Privacy policy: https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md
 ```
 
 ## 7. Notas para certificación (pegar en inglés)
@@ -127,7 +127,7 @@ No account, credentials, or payments are needed. ChalaScrape v1.3.1 is 100% free
 
 How to test:
 1. Open any page with a table or a listing, for example https://books.toscrape.com/ or a Wikipedia article with a table.
-2. Click the ChalaScrape toolbar icon. The side panel opens, the repeating data is outlined in cyan on the page and its rows appear in the preview table.
+2. Click the ChalaScrape toolbar icon. The side panel opens, the repeating data is outlined in orange on the page and its rows appear in the preview table.
 3. Click "Change selection" to cycle through other groups detected on the same page.
 4. Rename a column by typing in its header, or remove one with the × button.
 5. Click "Export CSV", "Export Excel", "Export JSON", or "Copy" (TSV) to export all detected rows locally without limits.
@@ -144,10 +144,10 @@ Data: no analytics, no ads, no personal data collected or transmitted.
 
 ## 8. Antes de pulsar «Publicar»
 
-- [x] El zip se genera con `scripts/pack.ps1` y la extensión extraída del zip pasa `test/e2e.mjs` en Chrome/Edge.
-- [x] La política de privacidad está en línea en `https://scrape.chaladev.site/privacy.html`.
+- [x] El zip se genera con `npm run build` (`tools/make-mv3.mjs`) y la extensión extraída (`dist/build/ChalaScrape.chromium/`) pasa `tests/e2e.mjs` en Chrome/Edge.
+- [x] La política de privacidad está en línea en `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md`.
 - [ ] El buzón `info@chaladev.site` recibe correo (contacto de soporte).
-- [ ] `scrape.chaladev.site` estará en línea durante toda la revisión.
+- [ ] `https://chaladev.site/products/chalascrape` y `https://chaladev.site/privacy` estarán en línea durante toda la revisión.
 - [ ] La ficha no menciona otros navegadores ni otras tiendas.
 
 ## 9. Estado del envío
@@ -162,6 +162,6 @@ Data: no analytics, no ads, no personal data collected or transmitted.
 - **Permisos de recolección de datos (`manifest.json` de Firefox):** `data_collection_permissions.required: ["none"]` (sin recopilación de datos ni envío a servidores externos).
 - **Limitación conocida en Firefox:** los sitios cuya paginación requiere JavaScript y recarga la página completa no se pueden paginar automáticamente en Firefox porque `activeTab` se revoca al navegar a un nuevo documento (usar el modo **Scroll infinito** o volver a pulsar el icono de ChalaScrape en la nueva página). En enlaces `<a href>` del mismo origen, ChalaScrape pagina descargando y analizando localmente sin recargar la pestaña.
 
-1. Verifica que `https://scrape.chaladev.site/` y `https://scrape.chaladev.site/privacy.html` están actualizados en Vercel (modo gratuito, sin cobros).
-2. Genera los paquetes con `scripts\pack.ps1` (`dist/ChalaScrape-1.3.1.zip` y `dist/ChalaScrape-1.3.1-firefox.zip`).
-3. Sube el ZIP en Edge Add-ons (**Update**), Firefox AMO (`-firefox.zip`) y Chrome Web Store cuando haya cupo, pegando las notas de certificación de la sección 7.
+1. Verifica que `https://github.com/joelchala/ChalaScrape/blob/main/PRIVACY.md` y `https://chaladev.site/products/chalascrape` están actualizados (modo gratuito, sin cobros).
+2. Genera los paquetes con `npm run build` (`store/paquetes/ChalaScrape_1.3.1.chromium.zip`, `store/paquetes/ChalaScrape_1.3.1.edge.zip` y `store/paquetes/ChalaScrape_1.3.1.firefox.zip`).
+3. Sube el ZIP correspondiente en Edge Add-ons (**Update**), Firefox AMO (`.firefox.zip`) y Chrome Web Store (`.chromium.zip`) cuando haya cupo, pegando las notas de certificación de la sección 7.

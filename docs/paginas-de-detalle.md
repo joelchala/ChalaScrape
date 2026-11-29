@@ -13,7 +13,7 @@
 Enriquecer cada fila ya detectada siguiendo una columna de tipo enlace (`col.key` de `href`) para incorporar columnas adicionales desde su página de detalle. El diseño respeta los principios vigentes del proyecto:
 
 - **Procesamiento 100 % local:** sin servidores intermedios ni telemetría; las descargas ocurren directo en el navegador del usuario.
-- **Mínimo privilegio:** preservar `manifest.json` sin `host_permissions` fijos mientras sea posible (`sidePanel`, `activeTab`, `scripting`, `storage`).
+- **Mínimo privilegio:** preservar `src/manifest.json` sin `host_permissions` fijos mientras sea posible (`sidePanel`, `activeTab`, `scripting`, `storage`).
 - **Compatibilidad declarada:** Chrome/Edge/Opera (`MV3`, `>= 116`) y Mozilla Firefox (`>= 140.0`, `sidebar_action`).
 
 ---
@@ -31,10 +31,10 @@ Enriquecer cada fila ya detectada siguiendo una columna de tipo enlace (`col.key
 
 ### Enfoque B — Navegación secuencial en la misma pestaña (sin permisos nuevos)
 
-- **Mecanismo:** reutiliza la pestaña activa para navegar URL por URL (`location.assign` / actualización de pestaña), espera carga completa (`waitTabLoaded`) más un retardo corto de hidratación, reinyecta `content/dom.js` + `content/detector.js`, extrae los selectores configurados y pasa a la URL siguiente (o regresa al finalizar).
+- **Mecanismo:** reutiliza la pestaña activa para navegar URL por URL (`location.assign` / actualización de pestaña), espera carga completa (`waitTabLoaded`) más un retardo corto de hidratación, reinyecta `src/content/dom.js` + `src/content/detector.js`, extrae los selectores configurados y pasa a la URL siguiente (o regresa al finalizar).
 - **Alcance y costo:** funciona con SPAs, *lazy rendering* y autenticación real, a cambio de ocupar la pestaña visible del usuario y multiplicar la latencia por navegación completa (`~2–5 s` por fila).
 - **Diferencia crítica de `activeTab` entre navegadores (hecho documentado):**
-  - **Chrome / Edge / Opera (MV3):** `activeTab` persiste entre cargas *cross-document* del **mismo origen**, como ya demuestra la paginación de `sidepanel/paginate.js`. Se revoca si un enlace redirige a otro origen.
+  - **Chrome / Edge / Opera (MV3):** `activeTab` persiste entre cargas *cross-document* del **mismo origen**, como ya demuestra la paginación de `src/sidepanel/paginate.js`. Se revoca si un enlace redirige a otro origen.
   - **Firefox 140+ (MDN):** `activeTab` persiste en navegaciones *same-document* (`History.pushState` / hash), pero **se revoca al cargar un nuevo documento aunque pertenezca al mismo origen**. En Firefox este enfoque quedaría restringido a SPAs o requeriría intervención manual del usuario por documento (salvo usar C).
 - **Reanudación tras interrupción:** guardar un registro `detailJob` en IndexedDB (`nextIndex`, `urls`, `fields`, `doneCount`, `sourceUrl`) tras cada fila o lote pequeño (`5` filas). Si se cierra el panel o el usuario detiene el proceso, al reabrir se ofrece **Reanudar** desde `nextIndex`.
 
@@ -47,7 +47,7 @@ Enriquecer cada fila ya detectada siguiendo una columna de tipo enlace (`col.key
   3. **Revocación:** botón *Revocar permisos* en el panel (`chrome.permissions.remove({ origins })`) y gestión nativa del usuario en `chrome://extensions` o en **Firefox `about:addons` → Permisos** (escuchando `permissions.onRemoved`).
 - **Riesgos de revisión en tiendas:**
   - **Hechos documentados:** Chrome Web Store, Edge Add-ons y Mozilla AMO exigen que todo permiso (obligatorio u opcional) se justifique bajo el principio de propósito único, cuente con notas claras para revisores indicando qué acción del usuario dispara el diálogo, degrade con elegancia si se rechaza y refleje el alcance en la ficha y política de privacidad (AMO revisa explícitamente el acceso a contenido de sitios).
-  - **Estimaciones operativas:** declarar `https://*/*` —incluso en `optional_host_permissions`— probablemente active revisiones manuales más largas, requiera actualizar `store/` y `server/public/privacy.html` (incluyendo `data_collection_permissions` si aplicara) y debilite el argumento actual de «cero permisos de host».
+  - **Estimaciones operativas:** declarar `https://*/*` —incluso en `optional_host_permissions`— probablemente active revisiones manuales más largas, requiera actualizar `store/` y `PRIVACY.md` (incluyendo `data_collection_permissions` si aplicara) y debilite el argumento actual de «cero permisos de host».
 
 | Criterio | Enfoque A (`fetch` + `DOMParser`) | Enfoque B (misma pestaña) | Enfoque C (`optional_host_permissions`) |
 | --- | --- | --- | --- |
@@ -99,17 +99,17 @@ flowchart TD
 
 ### Selección interactiva de campos (patrón `startPick`)
 
-1. Para configurar los campos adicionales, el usuario pulsa **Elegir campos del detalle**; el panel abre (o usa en el mismo origen) la **1.ª URL válida** de la columna elegida y activa un selector múltiple reutilizando `startPick` de `content/detector.js` (captura de `mouseover`/`click`/`Escape` y atributo `data-chalascrape-pick` con soporte Shadow DOM).
+1. Para configurar los campos adicionales, el usuario pulsa **Elegir campos del detalle**; el panel abre (o usa en el mismo origen) la **1.ª URL válida** de la columna elegida y activa un selector múltiple reutilizando `startPick` de `src/content/detector.js` (captura de `mouseover`/`click`/`Escape` y atributo `data-chalascrape-pick` con soporte Shadow DOM).
 2. Cada clic agrega un campo a la lista del panel con etiqueta editable, tipo de extracción (`text`, `href` o `src`) y ruta CSS relativa generada por `D.cssPath(el)` más selector de respaldo sin clases utilitarias (`UTILITY_CLASS_RE`).
 3. En ejecución, tanto `DOMParser` (Enfoque A) como el documento vivo (Enfoque B/C) consultan cada selector; si en `DOMParser` hay nodos faltantes respecto a un campo obligatorio, se activa el aviso de posible SPA.
 
 ### Encaje con Plantillas (Fase 3.2) e IndexedDB
 
-- **Plantillas (`sidepanel/templates.js`):** añadir propiedad opcional `detail` dentro del esquema (retrocompatible con v1 o incrementando `schemaVersion` a `2` con migración trivial), validada estrictamente con lista blanca de claves: `{ urlColKey, mode, delay, concurrency, fields: [{ key, label, sel, attr }] }`. Respetar la sanitización existente (sin `eval` ni URLs con credenciales).
-- **IndexedDB (`sidepanel/storage.js`):**
+- **Plantillas (`src/sidepanel/templates.js`):** añadir propiedad opcional `detail` dentro del esquema (retrocompatible con v1 o incrementando `schemaVersion` a `2` con migración trivial), validada estrictamente con lista blanca de claves: `{ urlColKey, mode, delay, concurrency, fields: [{ key, label, sel, attr }] }`. Respetar la sanitización existente (sin `eval` ni URLs con credenciales).
+- **IndexedDB (`src/sidepanel/storage.js`):**
   - Las filas conservan siempre sus cadenas originales; las nuevas columnas se agregan al final de `state.cols` con `col.key` prefijado (`detail:<campo>`) para no colisionar con el listado principal y mantener `keyVersion: 2`.
   - Si una fila carece de URL o falla tras reintento opcional, su celda queda `""` sin desplazar columnas; al terminar o pausar se ejecuta `saveDataset()` con el estado del lote (`detailJob`) dentro del registro `current`.
-  - La vista previa, `sidepanel/types.js` (limpieza no destructiva de precios/fechas traídos del detalle) y `sidepanel/export.js` funcionan sin cambios estructurales.
+  - La vista previa, `src/sidepanel/types.js` (limpieza no destructiva de precios/fechas traídos del detalle) y `src/sidepanel/export.js` funcionan sin cambios estructurales.
 
 ---
 
@@ -123,7 +123,7 @@ flowchart TD
 
 ## 6. Estimación de esfuerzo y recomendación
 
-**Supuestos:** 1 desarrollador familiarizado con la base actual (`sidepanel/`, `content/`, `test/e2e.mjs`), incluyendo UI accesible en el panel, traducciones `_locales/es` y `_locales/en`, pruebas unitarias y fixtures E2E locales.
+**Supuestos:** 1 desarrollador familiarizado con la base actual (`src/sidepanel/`, `src/content/`, `tests/e2e.mjs`), incluyendo UI accesible en el panel, traducciones `src/_locales/es` y `src/_locales/en`, pruebas unitarias y fixtures E2E locales.
 
 | Alcance | Estimación | Entregables principales |
 | --- | --- | --- |
@@ -134,5 +134,5 @@ flowchart TD
 
 ### Recomendación final
 
-1. **Priorizar Enfoque A + Enfoque B sin permisos nuevos (Entrega inicial de Fase 4):** cubre el caso mayoritario (enlaces al mismo origen en listados SSR con **A** en alta velocidad, y respaldo automático guiado hacia **B** cuando se detecte una SPA en Chrome/Edge, documentando en UI la restricción de `activeTab` en Firefox para documentos completos). Mantiene `manifest.json` intacto y cero fricción en tiendas.
+1. **Priorizar Enfoque A + Enfoque B sin permisos nuevos (Entrega inicial de Fase 4):** cubre el caso mayoritario (enlaces al mismo origen en listados SSR con **A** en alta velocidad, y respaldo automático guiado hacia **B** cuando se detecte una SPA en Chrome/Edge, documentando en UI la restricción de `activeTab` en Firefox para documentos completos). Mantiene `src/manifest.json` intacto y cero fricción en tiendas.
 2. **Postergar Enfoque C:** implementarlo únicamente en una fase posterior si los usuarios reportan demanda real por enriquecimiento *cross-origin* o ejecución en segundo plano que justifique asumir la declaración opcional `https://*/*` y su carga adicional de revisión en Chrome Web Store, Edge Add-ons y AMO.
